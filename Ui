@@ -41,6 +41,11 @@ return function(Hub)
         onlyEnterBunker = false,
         autoJoinMatch   = false,
         autoSkipWave    = false,
+        autoSkillQ      = false,
+        autoSkillE      = false,
+        autoSkillR      = false,
+        autoSkillT      = false,
+        autoUpGunHeal   = false,
         autoReexec      = false,
         ranges          = {10, 15, 25, 40},
         rangeIndex      = 2,
@@ -130,6 +135,11 @@ return function(Hub)
         if type(data.onlyEnterBunker) == "boolean" then State.onlyEnterBunker = data.onlyEnterBunker end
         if type(data.autoJoinMatch) == "boolean" then State.autoJoinMatch = data.autoJoinMatch end
         if type(data.autoSkipWave) == "boolean" then State.autoSkipWave = data.autoSkipWave end
+        if type(data.autoSkillQ) == "boolean" then State.autoSkillQ = data.autoSkillQ end
+        if type(data.autoSkillE) == "boolean" then State.autoSkillE = data.autoSkillE end
+        if type(data.autoSkillR) == "boolean" then State.autoSkillR = data.autoSkillR end
+        if type(data.autoSkillT) == "boolean" then State.autoSkillT = data.autoSkillT end
+        if type(data.autoUpGunHeal) == "boolean" then State.autoUpGunHeal = data.autoUpGunHeal end
         if type(data.autoReexec) == "boolean" then State.autoReexec = data.autoReexec end
         if type(data.showStatusBar) == "boolean" then State.showStatusBar = data.showStatusBar end
         if type(data.matchmaking) == "boolean" then State.matchmaking = data.matchmaking end
@@ -156,6 +166,11 @@ return function(Hub)
                 onlyEnterBunker = State.onlyEnterBunker,
                 autoJoinMatch   = State.autoJoinMatch,
                 autoSkipWave    = State.autoSkipWave,
+                autoSkillQ      = State.autoSkillQ,
+                autoSkillE      = State.autoSkillE,
+                autoSkillR      = State.autoSkillR,
+                autoSkillT      = State.autoSkillT,
+                autoUpGunHeal   = State.autoUpGunHeal,
                 autoReexec      = State.autoReexec,
                 showStatusBar   = State.showStatusBar,
                 selectedMode    = State.selectedMode,
@@ -662,6 +677,11 @@ end
         State.autoEnterBunker = false
         State.autoJoinMatch = false
         State.autoSkipWave = false
+        State.autoSkillQ = false
+        State.autoSkillE = false
+        State.autoSkillR = false
+        State.autoSkillT = false
+        State.autoUpGunHeal = false
         for _, c in ipairs(Conns) do
             pcall(function() c:Disconnect() end)
         end
@@ -961,6 +981,11 @@ end
         if State.autoEnterBunker then activeCount = activeCount + 1 end
         if State.autoJoinMatch then activeCount = activeCount + 1 end
         if State.autoSkipWave then activeCount = activeCount + 1 end
+        if State.autoSkillQ then activeCount = activeCount + 1 end
+        if State.autoSkillE then activeCount = activeCount + 1 end
+        if State.autoSkillR then activeCount = activeCount + 1 end
+        if State.autoSkillT then activeCount = activeCount + 1 end
+        if State.autoUpGunHeal then activeCount = activeCount + 1 end
 
         iconDot.BackgroundColor3 = (activeCount > 0) and Theme.Ok or Theme.ToggleOff
         if activeCount >= 2 then
@@ -971,6 +996,16 @@ end
             State.shortStatus = "SKIP"
         elseif State.autoJoinMatch then
             State.shortStatus = string.upper(State.selectedMode)
+        elseif State.autoSkillQ then
+            State.shortStatus = "SKILL Q"
+        elseif State.autoSkillE then
+            State.shortStatus = "SKILL E"
+        elseif State.autoSkillR then
+            State.shortStatus = "SKILL R"
+        elseif State.autoSkillT then
+            State.shortStatus = "SKILL T"
+        elseif State.autoUpGunHeal then
+            State.shortStatus = "UP C/V"
         else
             State.shortStatus = "IDLE"
         end

@@ -1,0 +1,27 @@
+-- ===== XTRUONGHUB | TAB RAID =====
+return function(Hub)
+    local State = Hub.State
+    local Refs = Hub.Refs
+    local tabRaid = Hub.Tabs.raid
+
+    Hub.createSectionTitle(tabRaid, "Auto Raid")
+    Refs.raidToggle = Hub.createToggleCard(
+        tabRaid,
+        "Auto Raid",
+        "Tự chuyển sang RAID & vào trận",
+        State.autoJoinMatch and State.selectedMode == "raid",
+        function(on)
+            if on then
+                State.selectedMode = "raid"
+                State.modeIndex = 2
+                State.autoJoinMatch = true
+            else
+                State.autoJoinMatch = false
+            end
+            State.lastClickedBtn = nil
+            Hub.resetModalState()
+            Hub.saveConfig()
+            Hub.syncMatchUI()
+        end
+    )
+end

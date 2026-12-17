@@ -1,18 +1,24 @@
--- ===== XTRUONGHUB | WUKONG-STYLE UI + FLOATING ICON =====
+-- ===== XTRUONGHUB | WUKONG-STYLE UI + AUTO SKIP + AUTO RE-EXEC =====
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Stats = game:GetService("Stats")
+local HttpService = game:GetService("HttpService")
 local vimOk, VirtualInputManager = pcall(function()
     return game:GetService("VirtualInputManager")
 end)
 local LocalPlayer = Players.LocalPlayer
 
+local SCRIPT_URL = "https://raw.githubusercontent.com/doantruongvn7-cmd/XtruongHub/refs/heads/main/Xtruong"
+local CONFIG_FILE = "XtruongHub_Config.json"
+
 -- Nếu muốn dùng ảnh riêng cho icon nổi bật/tắt, dán ID vào đây (vd: "rbxassetid://123456789")
 local ICON_IMAGE_ID = ""
 local UI_NAME = "XtruongHubWukongUI"
+
+local envStore = (typeof(getgenv) == "function") and getgenv() or _G
 
 -- Bảng màu Wukong HUD (Đen xám + Xanh ngọc)
 local Theme = {
@@ -39,36 +45,167 @@ local State = {
     barCollapsed    = false,
     autoEnterBunker = false,
     autoJoinMatch   = false,
-    autoPressQ      = false,
-    autoEQRT        = false,
-    autoUpgradeCV   = false,
+    autoSkipWave    = false,
+    autoReexec      = false,
     ranges          = {10, 15, 25, 40},
     rangeIndex      = 2,
     scanRange       = 15,
     modes           = {"survive", "raid"},
     modeIndex       = 1,
     selectedMode    = "survive",
-    upgradeModes    = {"both", "c", "v"},
-    upgradeModeIdx  = 1,
-    upgradeMode     = "both",
-    keyDelays       = {0.15, 0.25, 0.5, 1.0},
-    keyDelayIdx     = 2,
-    keyDelay        = 0.25,
+    skipDelays      = {0.5, 1, 2, 3},
+    skipDelayIndex  = 2,
+    skipDelay       = 1,
     activeTab       = nil,
     lastClickedBtn  = nil,
+    lastSkipBtn     = nil,
     fps             = 0,
     ping            = 0,
     bunkerStatus    = "Đang tắt",
     matchStatus     = "Đang tắt",
-    keyStatus       = "Đang tắt",
+    skipStatus      = "Đang tắt",
+    reexecStatus    = "Đang tắt",
     shortStatus     = "IDLE",
 }
 
-local UPGRADE_LABELS = {
-    both = "C + V",
-    c    = "C (Súng)",
-    v    = "V (Máu)",
-}
+local function findIndex(list, value)
+    for i, v in ipairs(list) do
+        if v == value then
+            return i
+        end
+    end
+    return nil
+end
+
+-- ===== LƯU & ĐỌC CẤU HÌNH KHI ĐỔI SERVER =====
+local function loadConfig()
+    if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then
+        return
+    end
+    local ok, data = pcall(function()
+        if isfile(CONFIG_FILE) then
+            return HttpService:JSONDecode(readfile(CONFIG_FILE))
+        end
+        return nil
+    end)
+    if not ok or type(data) ~= "table" then
+        return
+    end
+
+    if type(data.autoEnterBunker) == "boolean" then State.autoEnterBunker = data.autoEnterBunker end
+    if type(data.autoJoinMatch) == "boolean" then State.autoJoinMatch = data.autoJoinMatch end
+    if type(data.autoSkipWave) == "boolean" then State.autoSkipWave = data.autoSkipWave end
+    if type(data.autoReexec) == "boolean" then State.autoReexec = data.autoReexec end
+    if type(data.showStatusBar) == "boolean" then State.showStatusBar = data.showStatusBar end
+
+    local mIdx = findIndex(State.modes, data.selectedMode)
+    if mIdx then
+        State.modeIndex = mIdx
+        State.selectedMode = State.modes[mIdx]
+    end
+    local rIdx = findIndex(State.ranges, data.scanRange)
+    if rIdx then
+        State.rangeIndex = rIdx
+        State.scanRange = State.ranges[rIdx]
+    end
+    local sIdx = findIndex(State.skipDelays, data.skipDelay)
+    if sIdx then
+        State.skipDelayIndex = sIdx
+        State.skipDelay = State.skipDelays[sIdx]
+    end
+end
+
+local function saveConfig()
+    if typeof(writefile) ~= "function" then
+        return
+    end
+    pcall(function()
+        local payload = {
+            autoEnterBunker = State.autoEnterBunker,
+            autoJoinMatch   = State.autoJoinMatch,
+            autoSkipWave    = State.autoSkipWave,
+            autoReexec      = State.autoReexec,
+            showStatusBar   = State.showStatusBar,
+            selectedMode    = State.selectedMode,
+            scanRange       = State.scanRange,
+            skipDelay       = State.skipDelay,
+        }
+        writefile(CONFIG_FILE, HttpService:JSONEncode(payload))
+    end)
+end
+
+loadConfig()
+if State.autoEnterBunker then State.bunkerStatus = "Đang quét nút [F] quanh bạn..." end
+if State.autoJoinMatch then State.matchStatus = "Đang tìm nút vào trận (" .. string.upper(State.selectedMode) .. ")..." end
+if State.autoSkipWave then State.skipStatus = "Đang chờ nút Skip hiện ra..." end
+
+-- ===== AUTO RE-EXEC KHI ĐỔI SERVER (QUEUE_ON_TELEPORT) =====
+local function getQueueOnTeleport()
+    if typeof(queue_on_teleport) == "function" then
+        return queue_on_teleport
+    end
+    if typeof(syn) == "table" and typeof(syn.queue_on_teleport) == "function" then
+        return syn.queue_on_teleport
+    end
+    if typeof(fluxus) == "table" and typeof(fluxus.queue_on_teleport) == "function" then
+        return fluxus.queue_on_teleport
+    end
+    if typeof(queueonteleport) == "function" then
+        return queueonteleport
+    end
+    return nil
+end
+
+local function tryQueueReload(force)
+    local qot = getQueueOnTeleport()
+    if not qot then
+        return false, "Executor không hỗ trợ queue_on_teleport!"
+    end
+    if envStore.XtruongTeleportQueued and not force then
+        return true, "Đã xếp hàng — tự nạp lại & giữ cấu hình khi đổi SV"
+    end
+
+    local loaderCode = [[
+repeat task.wait(0.5) until game:IsLoaded() and game:GetService("Players").LocalPlayer
+local ok, shouldLoad = pcall(function()
+    if typeof(isfile) == "function" and isfile("XtruongHub_Config.json") and typeof(readfile) == "function" then
+        local data = game:GetService("HttpService"):JSONDecode(readfile("XtruongHub_Config.json"))
+        if type(data) == "table" and data.autoReexec == false then
+            return false
+        end
+    end
+    return true
+end)
+if ok and shouldLoad == false then return end
+task.wait(1.5)
+for attempt = 1, 3 do
+    local url = "]] .. SCRIPT_URL .. [[?t=" .. tostring(os.time())
+    local okGet, src = pcall(function() return game:HttpGet(url) end)
+    if okGet and type(src) == "string" and #src > 50 then
+        local fn = loadstring(src)
+        if type(fn) == "function" then
+            pcall(fn)
+            break
+        end
+    end
+    task.wait(2)
+end
+]]
+
+    local ok, err = pcall(qot, loaderCode)
+    if ok then
+        envStore.XtruongTeleportQueued = true
+        return true, "Đã bật — tự nạp lại & giữ cấu hình khi đổi SV"
+    end
+    return false, "Lỗi xếp hàng: " .. tostring(err)
+end
+
+local function clearQueuedReload()
+    if typeof(clearteleportqueue) == "function" then
+        pcall(clearteleportqueue)
+        envStore.XtruongTeleportQueued = false
+    end
+end
 
 local Refs = {
     tabs = {},
@@ -214,6 +351,7 @@ statusBar.BackgroundColor3 = Theme.Bg
 statusBar.BackgroundTransparency = 0.08
 statusBar.BorderSizePixel = 0
 statusBar.ClipsDescendants = true
+statusBar.Visible = State.showStatusBar
 statusBar.Parent = screenGui
 addCorner(statusBar, 9)
 addStroke(statusBar, Theme.Accent, 1.2, 0.25)
@@ -272,11 +410,11 @@ local function addStatDivider()
     d.Parent = statusRow
 end
 
-Refs.barStatusVal = addStatCell(90, "STATUS", "XTRUONG • IDLE", Theme.Accent)
+Refs.barStatusVal = addStatCell(96, "STATUS", "XT • IDLE", Theme.Accent)
 addStatDivider()
-Refs.barFpsVal = addStatCell(42, "FPS", "--", Color3.fromRGB(238, 175, 110))
+Refs.barFpsVal = addStatCell(40, "FPS", "--", Color3.fromRGB(238, 175, 110))
 addStatDivider()
-Refs.barPingVal = addStatCell(66, "PING", "-- ms", Color3.fromRGB(238, 175, 110))
+Refs.barPingVal = addStatCell(62, "PING", "-- ms", Color3.fromRGB(238, 175, 110))
 addStatDivider()
 Refs.barTimeVal = addStatCell(74, "TIME", os.date("%H:%M:%S"), Theme.Text)
 
@@ -362,7 +500,7 @@ else
     logoText.Parent = toggleIcon
 end
 
--- Chấm trạng thái góc icon (Xanh lá khi có Auto đang chạy, Xám khi tắt hết)
+-- Chấm trạng thái góc icon (Xanh lá khi có ít nhất 1 Auto đang chạy)
 local iconDot = Instance.new("Frame")
 iconDot.Size = UDim2.new(0, 10, 0, 10)
 iconDot.AnchorPoint = Vector2.new(1, 0)
@@ -549,9 +687,7 @@ local function shutdownScript()
     State.running = false
     State.autoEnterBunker = false
     State.autoJoinMatch = false
-    State.autoPressQ = false
-    State.autoEQRT = false
-    State.autoUpgradeCV = false
+    State.autoSkipWave = false
     for _, c in ipairs(Conns) do
         pcall(function() c:Disconnect() end)
     end
@@ -837,46 +973,32 @@ local function createButtonCard(tabInfo, title, badgeText, badgeColor, callback)
 end
 
 -- ===== CẬP NHẬT TRẠNG THÁI CHUNG & ĐỒNG BỘ MAIN <-> RAID =====
-local function getActiveKeySummary()
-    local parts = {}
-    if State.autoPressQ then table.insert(parts, "Q") end
-    if State.autoEQRT then table.insert(parts, "E-Q-R-T") end
-    if State.autoUpgradeCV then table.insert(parts, UPGRADE_LABELS[State.upgradeMode]) end
-    return table.concat(parts, " | ")
-end
-
 local function refreshStatusUI()
     local activeCount = 0
     if State.autoEnterBunker then activeCount = activeCount + 1 end
     if State.autoJoinMatch then activeCount = activeCount + 1 end
-    if State.autoPressQ then activeCount = activeCount + 1 end
-    if State.autoEQRT then activeCount = activeCount + 1 end
-    if State.autoUpgradeCV then activeCount = activeCount + 1 end
+    if State.autoSkipWave then activeCount = activeCount + 1 end
 
     iconDot.BackgroundColor3 = (activeCount > 0) and Theme.Ok or Theme.ToggleOff
 
-    if activeCount == 0 then
-        State.shortStatus = "IDLE"
-    elseif activeCount > 1 then
+    if activeCount >= 2 then
         State.shortStatus = activeCount .. " ON"
     elseif State.autoEnterBunker then
         State.shortStatus = "BUNKER"
+    elseif State.autoSkipWave then
+        State.shortStatus = "SKIP"
     elseif State.autoJoinMatch then
         State.shortStatus = string.upper(State.selectedMode)
-    elseif State.autoPressQ then
-        State.shortStatus = "AUTO Q"
-    elseif State.autoEQRT then
-        State.shortStatus = "EQRT"
     else
-        State.shortStatus = "UP " .. string.upper(State.upgradeMode == "both" and "C/V" or State.upgradeMode)
+        State.shortStatus = "IDLE"
     end
-
-    Refs.barStatusVal.Text = "XTRUONG • " .. State.shortStatus
+    Refs.barStatusVal.Text = "XT • " .. State.shortStatus
 
     if Refs.bunkerStatusLbl then Refs.bunkerStatusLbl.Text = State.bunkerStatus end
     if Refs.matchStatusLbl then Refs.matchStatusLbl.Text = State.matchStatus end
     if Refs.raidStatusLbl then Refs.raidStatusLbl.Text = State.matchStatus end
-    if Refs.keyStatusLbl then Refs.keyStatusLbl.Text = State.keyStatus end
+    if Refs.skipStatusLbl then Refs.skipStatusLbl.Text = State.skipStatus end
+    if Refs.reexecStatusLbl then Refs.reexecStatusLbl.Text = State.reexecStatus end
 end
 
 local function setMatchStatus(text, color)
@@ -888,10 +1010,18 @@ local function setMatchStatus(text, color)
     refreshStatusUI()
 end
 
-local function setKeyStatus(text, color)
-    State.keyStatus = text
-    if color and Refs.keyStatusLbl then
-        Refs.keyStatusLbl.TextColor3 = color
+local function setSkipStatus(text, color)
+    State.skipStatus = text
+    if color and Refs.skipStatusLbl then
+        Refs.skipStatusLbl.TextColor3 = color
+    end
+    refreshStatusUI()
+end
+
+local function setReexecStatus(text, color)
+    State.reexecStatus = text
+    if color and Refs.reexecStatusLbl then
+        Refs.reexecStatusLbl.TextColor3 = color
     end
     refreshStatusUI()
 end
@@ -924,12 +1054,13 @@ local tabSetting = createTab("setting", "Setting", Color3.fromRGB(165, 175, 192)
 
 -- Dòng 1: Main
 createSectionTitle(tabMain, "Auto Hầm [F]")
-Refs.bunkerToggle = createToggleCard(tabMain, "Tự động vào hầm [F]", "Quét ProximityPrompt gần nhất (không bấm Q)", false, function(on)
+Refs.bunkerToggle = createToggleCard(tabMain, "Tự động vào hầm [F]", "Quét ProximityPrompt gần nhất (không bấm Q)", State.autoEnterBunker, function(on)
     State.autoEnterBunker = on
     State.bunkerStatus = on and "Đang quét nút [F] quanh bạn..." or "Đang tắt"
     if Refs.bunkerStatusLbl then
         Refs.bunkerStatusLbl.TextColor3 = on and Theme.Ok or Theme.SubText
     end
+    saveConfig()
     refreshStatusUI()
 end)
 
@@ -937,77 +1068,58 @@ createButtonCard(tabMain, "Bán kính quét hầm", State.scanRange .. " studs",
     State.rangeIndex = (State.rangeIndex % #State.ranges) + 1
     State.scanRange = State.ranges[State.rangeIndex]
     badge.Text = State.scanRange .. " studs"
+    saveConfig()
 end)
 
-Refs.bunkerStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Hầm", "Đang tắt", 48)
+Refs.bunkerStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Hầm", State.bunkerStatus, 48)
+if State.autoEnterBunker then Refs.bunkerStatusLbl.TextColor3 = Theme.Ok end
 
 createSectionTitle(tabMain, "Auto Vào Trận")
-Refs.matchToggle = createToggleCard(tabMain, "Tự động vào trận", "Tự bấm Play và chọn SURVIVE / RAID", false, function(on)
+Refs.matchToggle = createToggleCard(tabMain, "Tự động vào trận", "Tự bấm Play và chọn SURVIVE / RAID", State.autoJoinMatch, function(on)
     State.autoJoinMatch = on
     State.lastClickedBtn = nil
     State.matchStatus = on and ("Đang tìm nút vào trận (" .. string.upper(State.selectedMode) .. ")...") or "Đang tắt"
+    saveConfig()
     syncMatchUI(on and Theme.Ok or Theme.SubText)
 end)
 
-Refs.modeBadge = createButtonCard(tabMain, "Chế độ trận ưu tiên", string.upper(State.selectedMode), Color3.fromRGB(42, 96, 146), function()
-    State.modeIndex = (State.modeIndex % #State.modes) + 1
-    State.selectedMode = State.modes[State.modeIndex]
-    State.lastClickedBtn = nil
-    if State.autoJoinMatch then
-        State.matchStatus = "Đang tìm nút vào trận (" .. string.upper(State.selectedMode) .. ")..."
+Refs.modeBadge = createButtonCard(
+    tabMain,
+    "Chế độ trận ưu tiên",
+    string.upper(State.selectedMode),
+    (State.selectedMode == "survive") and Color3.fromRGB(42, 96, 146) or Color3.fromRGB(162, 62, 54),
+    function()
+        State.modeIndex = (State.modeIndex % #State.modes) + 1
+        State.selectedMode = State.modes[State.modeIndex]
+        State.lastClickedBtn = nil
+        if State.autoJoinMatch then
+            State.matchStatus = "Đang tìm nút vào trận (" .. string.upper(State.selectedMode) .. ")..."
+        end
+        saveConfig()
+        syncMatchUI(nil)
     end
-    syncMatchUI(nil)
+)
+
+Refs.matchStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Trận", State.matchStatus, 48)
+if State.autoJoinMatch then Refs.matchStatusLbl.TextColor3 = Theme.Ok end
+
+createSectionTitle(tabMain, "Auto Skip Wave")
+Refs.skipToggle = createToggleCard(tabMain, "Tự động bấm Skip", "Tự quét & bấm nút Skip (+20%) cạnh thanh Wave", State.autoSkipWave, function(on)
+    State.autoSkipWave = on
+    State.lastSkipBtn = nil
+    saveConfig()
+    setSkipStatus(on and "Đang chờ nút Skip hiện ra..." or "Đang tắt", on and Theme.Ok or Theme.SubText)
 end)
 
-Refs.matchStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Trận", "Đang tắt", 48)
-
--- Phần mới theo đúng thứ tự: Auto Q -> Auto E Q R T -> Auto nâng Súng & Máu (C / V)
-createSectionTitle(tabMain, "Auto Phím & Nâng Cấp")
-
-Refs.qToggle = createToggleCard(tabMain, "Auto bấm Q", "Tự động nhấn phím Q lặp lại", false, function(on)
-    State.autoPressQ = on
-    local summary = getActiveKeySummary()
-    setKeyStatus(summary ~= "" and ("Đang chạy: " .. summary) or "Đang tắt", summary ~= "" and Theme.Ok or Theme.SubText)
+createButtonCard(tabMain, "Độ trễ giữa mỗi lần bấm", tostring(State.skipDelay) .. "s", Color3.fromRGB(115, 92, 42), function(badge)
+    State.skipDelayIndex = (State.skipDelayIndex % #State.skipDelays) + 1
+    State.skipDelay = State.skipDelays[State.skipDelayIndex]
+    badge.Text = tostring(State.skipDelay) .. "s"
+    saveConfig()
 end)
 
-Refs.eqrtToggle = createToggleCard(tabMain, "Auto skill [E Q R T]", "Lần lượt bấm vòng E → Q → R → T", false, function(on)
-    State.autoEQRT = on
-    local summary = getActiveKeySummary()
-    setKeyStatus(summary ~= "" and ("Đang chạy: " .. summary) or "Đang tắt", summary ~= "" and Theme.Ok or Theme.SubText)
-end)
-
-Refs.cvToggle = createToggleCard(tabMain, "Auto nâng Súng & Máu [C / V]", "Tự bấm phím C (Súng) và V (Máu)", false, function(on)
-    State.autoUpgradeCV = on
-    local summary = getActiveKeySummary()
-    setKeyStatus(summary ~= "" and ("Đang chạy: " .. summary) or "Đang tắt", summary ~= "" and Theme.Ok or Theme.SubText)
-end)
-
-createButtonCard(tabMain, "Ưu tiên nâng cấp", UPGRADE_LABELS[State.upgradeMode], Color3.fromRGB(42, 96, 146), function(badge)
-    State.upgradeModeIdx = (State.upgradeModeIdx % #State.upgradeModes) + 1
-    State.upgradeMode = State.upgradeModes[State.upgradeModeIdx]
-    badge.Text = UPGRADE_LABELS[State.upgradeMode]
-    if State.upgradeMode == "both" then
-        badge.BackgroundColor3 = Color3.fromRGB(42, 96, 146)
-    elseif State.upgradeMode == "c" then
-        badge.BackgroundColor3 = Color3.fromRGB(168, 112, 42)
-    else
-        badge.BackgroundColor3 = Color3.fromRGB(162, 62, 54)
-    end
-    local summary = getActiveKeySummary()
-    if summary ~= "" then
-        setKeyStatus("Đang chạy: " .. summary, Theme.Ok)
-    else
-        refreshStatusUI()
-    end
-end)
-
-createButtonCard(tabMain, "Tốc độ bấm phím", string.format("%.2fs", State.keyDelay), Theme.AccentSoft, function(badge)
-    State.keyDelayIdx = (State.keyDelayIdx % #State.keyDelays) + 1
-    State.keyDelay = State.keyDelays[State.keyDelayIdx]
-    badge.Text = string.format("%.2fs", State.keyDelay)
-end)
-
-Refs.keyStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Phím", "Đang tắt", 48)
+Refs.skipStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Skip", State.skipStatus, 48)
+if State.autoSkipWave then Refs.skipStatusLbl.TextColor3 = Theme.Ok end
 
 -- Dòng 2: Event
 createSectionTitle(tabEvent, "Sự Kiện (Event)")
@@ -1015,32 +1127,56 @@ createInfoCard(tabEvent, "Sẵn sàng thêm chức năng Event", "Bạn muốn t
 
 -- Dòng 3: Raid
 createSectionTitle(tabRaid, "Auto Vào Raid")
-Refs.raidToggle = createToggleCard(tabRaid, "Tự động vào trận RAID", "Tự chuyển chế độ sang RAID & bấm vào trận", false, function(on)
+Refs.raidToggle = createToggleCard(tabRaid, "Tự động vào trận RAID", "Tự chuyển chế độ sang RAID & bấm vào trận", State.autoJoinMatch and State.selectedMode == "raid", function(on)
     if on then
         State.selectedMode = "raid"
         State.modeIndex = 2
         State.autoJoinMatch = true
         State.lastClickedBtn = nil
         State.matchStatus = "Đang tìm nút vào trận (RAID)..."
+        saveConfig()
         syncMatchUI(Theme.Ok)
     else
         State.autoJoinMatch = false
         State.lastClickedBtn = nil
         State.matchStatus = "Đang tắt"
+        saveConfig()
         syncMatchUI(Theme.SubText)
     end
 end)
 
-Refs.raidStatusLbl = createInfoCard(tabRaid, "Trạng thái Raid", "Đang tắt", 48)
+Refs.raidStatusLbl = createInfoCard(tabRaid, "Trạng thái Raid", State.matchStatus, 48)
 createInfoCard(tabRaid, "Ghi chú", "Cần thêm auto đánh hoặc nhặt đồ riêng trong Raid thì nhắn mình bổ sung vào đây.", 54)
 
 -- Dòng 4: Setting
-createSectionTitle(tabSetting, "Tùy Chỉnh Giao Diện")
+createSectionTitle(tabSetting, "Hệ Thống & Giao Diện")
 createInfoCard(tabSetting, "Tài khoản: " .. LocalPlayer.Name, "Hub: XtruongHub  •  Chạm icon [XT] để ẩn/hiện menu nhanh.", 48)
 
-createToggleCard(tabSetting, "Thanh STATUS trên cùng", "Hiện FPS / PING / TIME nổi phía trên màn hình", true, function(on)
+Refs.reexecToggle = createToggleCard(tabSetting, "Tự chạy lại khi đổi SV", "Tự nạp script & giữ cấu hình sau khi Teleport", State.autoReexec, function(on)
+    State.autoReexec = on
+    saveConfig()
+    if on then
+        local ok, msg = tryQueueReload(false)
+        if not ok then
+            State.autoReexec = false
+            saveConfig()
+            if Refs.reexecToggle then Refs.reexecToggle.set(false) end
+            setReexecStatus(msg, Theme.Danger)
+        else
+            setReexecStatus(msg, Theme.Ok)
+        end
+    else
+        clearQueuedReload()
+        setReexecStatus("Đã tắt (không tự nạp lại ở lần đổi SV tới)", Theme.SubText)
+    end
+end)
+
+Refs.reexecStatusLbl = createInfoCard(tabSetting, "Trạng thái tự chạy lại", State.reexecStatus, 50)
+
+createToggleCard(tabSetting, "Thanh STATUS trên cùng", "Hiện FPS / PING / TIME nổi phía trên màn hình", State.showStatusBar, function(on)
     State.showStatusBar = on
     statusBar.Visible = on
+    saveConfig()
 end)
 
 createButtonCard(tabSetting, "Đặt lại vị trí Menu & Icon", "Reset", Theme.CardHover, function()
@@ -1052,6 +1188,19 @@ end)
 createButtonCard(tabSetting, "Tắt hẳn script XtruongHub", "Unload", Theme.Danger, function()
     shutdownScript()
 end)
+
+-- Nếu config trước đó đang bật tự chạy lại thì tự xếp hàng luôn
+if State.autoReexec then
+    local ok, msg = tryQueueReload(false)
+    if not ok then
+        State.autoReexec = false
+        saveConfig()
+        Refs.reexecToggle.set(false)
+        setReexecStatus(msg, Theme.Danger)
+    else
+        setReexecStatus(msg, Theme.Ok)
+    end
+end
 
 -- Mặc định mở sẵn tab Main
 switchTab("main")
@@ -1083,7 +1232,7 @@ trackConn(RunService.RenderStepped:Connect(function()
     end
 end))
 
--- ===== HÀM HỖ TRỢ LOGIC GAME & GIẢ LẬP PHÍM =====
+-- ===== HÀM HỖ TRỢ LOGIC GAME =====
 local matchKeywords = {
     "play", "start", "ready", "join", "replay", "retry", "again",
     "vào trận", "bắt đầu", "sẵn sàng", "chơi lại", "vào game", "tiếp tục"
@@ -1091,48 +1240,16 @@ local matchKeywords = {
 local blacklistKeywords = {
     "robux", "buy", "mua", "shop", "leave", "rời", "exit", "thoát",
     "cancel", "hủy", "settings", "cài đặt", "crates", "pets",
-    "classes", "upgrades", "guns", "events", "emotes"
+    "classes", "upgrades", "guns", "events", "emotes", "skip"
+}
+local skipBlacklist = {
+    "robux", "buy", "mua", "shop", "xtruong", "tutorial", "hướng dẫn", "cutscene", "auto skip", "bấm skip"
 }
 
-local KEY_MAP = {
-    Q = { enum = Enum.KeyCode.Q, vk = 0x51 },
-    E = { enum = Enum.KeyCode.E, vk = 0x45 },
-    R = { enum = Enum.KeyCode.R, vk = 0x52 },
-    T = { enum = Enum.KeyCode.T, vk = 0x54 },
-    C = { enum = Enum.KeyCode.C, vk = 0x43 },
-    V = { enum = Enum.KeyCode.V, vk = 0x56 },
-}
-
-local function pressKey(keyName)
-    if UserInputService:GetFocusedTextBox() then
-        return "typing"
-    end
-    local info = KEY_MAP[keyName]
-    if not info then return "invalid" end
-
-    if vimOk and VirtualInputManager then
-        local ok = pcall(function()
-            VirtualInputManager:SendKeyEvent(true, info.enum, false, game)
-            task.wait(0.04)
-            VirtualInputManager:SendKeyEvent(false, info.enum, false, game)
-        end)
-        if ok then return "vim" end
-    end
-
-    if typeof(keypress) == "function" and typeof(keyrelease) == "function" then
-        local ok = pcall(function()
-            keypress(info.vk)
-            task.wait(0.04)
-            keyrelease(info.vk)
-        end)
-        if ok then return "vk" end
-    end
-
-    return "unavailable"
-end
-
-local function trim(s)
-    return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+local function cleanGuiText(s)
+    if type(s) ~= "string" then return "" end
+    local noTags = string.gsub(s, "<[^>]->", "")
+    return (string.gsub(noTags, "^%s*(.-)%s*$", "%1"))
 end
 
 local function isGuiVisible(guiObj)
@@ -1153,7 +1270,7 @@ end
 
 local function getButtonText(btn)
     if btn:IsA("TextButton") then
-        local ownText = trim(btn.Text)
+        local ownText = cleanGuiText(btn.Text)
         if ownText ~= "" then
             return ownText
         end
@@ -1162,7 +1279,7 @@ local function getButtonText(btn)
     local count = 0
     for _, child in ipairs(btn:GetDescendants()) do
         if child:IsA("TextLabel") then
-            local t = trim(child.Text)
+            local t = cleanGuiText(child.Text)
             if t ~= "" and t ~= foundText then
                 foundText = t
                 count = count + 1
@@ -1194,6 +1311,88 @@ local function isMatchButtonText(rawText)
         end
     end
     return false
+end
+
+local function isSkipText(rawText)
+    local cleaned = string.lower(cleanGuiText(rawText))
+    if cleaned == "" or #cleaned > 18 then return false end
+    for _, bad in ipairs(skipBlacklist) do
+        if string.find(cleaned, bad, 1, true) then
+            return false
+        end
+    end
+    if cleaned == "skip" then
+        return true
+    end
+    if string.match(cleaned, "^skip[%s%!%(%[%+%-%:]") then
+        return true
+    end
+    return false
+end
+
+local function findSkipButton(playerGui)
+    local bestBtn, bestArea, bestText = nil, math.huge, ""
+
+    -- Ưu tiên 1: GuiButton chứa chữ "Skip" trực tiếp hoặc ở TextLabel con (bỏ qua "+20%" bên cạnh)
+    for _, obj in ipairs(playerGui:GetDescendants()) do
+        if obj:IsA("GuiButton") and isGuiVisible(obj) then
+            local sz = obj.AbsoluteSize
+            local area = sz.X * sz.Y
+            if sz.X >= 20 and sz.Y >= 14 and area < 180000 then
+                local matchedText = nil
+                if obj:IsA("TextButton") and isSkipText(obj.Text) then
+                    matchedText = cleanGuiText(obj.Text)
+                else
+                    for _, child in ipairs(obj:GetDescendants()) do
+                        if child:IsA("TextLabel") and isGuiVisible(child) and isSkipText(child.Text) then
+                            matchedText = cleanGuiText(child.Text)
+                            break
+                        end
+                    end
+                end
+                if matchedText and area < bestArea then
+                    bestBtn = obj
+                    bestArea = area
+                    bestText = matchedText
+                end
+            end
+        end
+    end
+
+    if bestBtn then
+        return bestBtn, bestText
+    end
+
+    -- Ưu tiên 2 (dự phòng): TextLabel "Skip" nằm đè lên 1 GuiButton trong suốt ở khung cha
+    for _, obj in ipairs(playerGui:GetDescendants()) do
+        if obj:IsA("TextLabel") and isGuiVisible(obj) and isSkipText(obj.Text) then
+            local lcx = obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
+            local lcy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5
+            local ancestor = obj.Parent
+            local depth = 0
+            while ancestor and ancestor ~= playerGui and depth < 2 do
+                for _, sib in ipairs(ancestor:GetDescendants()) do
+                    if sib:IsA("GuiButton") and isGuiVisible(sib) then
+                        local bp, bs = sib.AbsolutePosition, sib.AbsoluteSize
+                        local area = bs.X * bs.Y
+                        if bs.X >= 20 and bs.Y >= 14 and area < 180000
+                            and lcx >= bp.X and lcx <= bp.X + bs.X
+                            and lcy >= bp.Y and lcy <= bp.Y + bs.Y
+                            and area < bestArea then
+                            bestBtn = sib
+                            bestArea = area
+                            bestText = cleanGuiText(obj.Text)
+                        end
+                    end
+                end
+                if bestBtn then break end
+                ancestor = ancestor.Parent
+                depth = depth + 1
+            end
+        end
+    end
+
+    return bestBtn, bestText
 end
 
 local function getScreenInset(guiObj)
@@ -1269,6 +1468,7 @@ task.spawn(function()
                 State.bunkerStatus = "Lỗi: Executor không hỗ trợ fireproximityprompt!"
                 if Refs.bunkerStatusLbl then Refs.bunkerStatusLbl.TextColor3 = Theme.Danger end
                 if Refs.bunkerToggle then Refs.bunkerToggle.set(false) end
+                saveConfig()
                 refreshStatusUI()
             else
                 local character = LocalPlayer.Character
@@ -1374,106 +1574,34 @@ task.spawn(function()
     end
 end)
 
--- ===== LUỒNG 3: AUTO BẤM Q / E-Q-R-T / C-V (DÙNG CHUNG BỘ ĐẾM TRÁNH KẸT PHÍM) =====
-local eqrtOrder = {"E", "Q", "R", "T"}
-local eqrtIdx = 1
-local lastQTick = 0
-local lastSkillTick = 0
-local lastUpgradeTick = 0
-
-local function disableAllKeyAutos(reason)
-    State.autoPressQ = false
-    State.autoEQRT = false
-    State.autoUpgradeCV = false
-    if Refs.qToggle then Refs.qToggle.set(false) end
-    if Refs.eqrtToggle then Refs.eqrtToggle.set(false) end
-    if Refs.cvToggle then Refs.cvToggle.set(false) end
-    setKeyStatus(reason, Theme.Danger)
-end
-
+-- ===== LUỒNG 3: TỰ ĐỘNG BẤM SKIP WAVE =====
 task.spawn(function()
-    while State.running do
-        if not (State.autoPressQ or State.autoEQRT or State.autoUpgradeCV) then
-            task.wait(0.15)
-        else
-            local now = os.clock()
-            local pressedAny = nil
-
-            -- 1. Auto bấm Q
-            if State.running and State.autoPressQ and (now - lastQTick >= State.keyDelay) then
-                local res = pressKey("Q")
-                if res == "unavailable" then
-                    disableAllKeyAutos("Lỗi: Executor không hỗ trợ giả lập phím!")
-                elseif res == "typing" then
-                    setKeyStatus("Tạm dừng: bạn đang gõ chữ", Theme.Warn)
-                else
-                    pressedAny = "Q"
-                end
-                lastQTick = os.clock()
-            end
-
-            -- 2. Auto E -> Q -> R -> T
-            if State.running and State.autoEQRT and (os.clock() - lastSkillTick >= State.keyDelay) then
-                local key = eqrtOrder[eqrtIdx]
-                eqrtIdx = (eqrtIdx % #eqrtOrder) + 1
-                -- Nếu Auto bấm Q đã bật riêng thì bỏ qua Q ở vòng này để tránh trùng nhịp
-                if State.autoPressQ and key == "Q" then
-                    key = eqrtOrder[eqrtIdx]
-                    eqrtIdx = (eqrtIdx % #eqrtOrder) + 1
-                end
-                local res = pressKey(key)
-                if res == "unavailable" then
-                    disableAllKeyAutos("Lỗi: Executor không hỗ trợ giả lập phím!")
-                elseif res == "typing" then
-                    setKeyStatus("Tạm dừng: bạn đang gõ chữ", Theme.Warn)
-                else
-                    pressedAny = key
-                end
-                lastSkillTick = os.clock()
-            end
-
-            -- 3. Auto nâng Súng & Máu (C / V)
-            if State.running and State.autoUpgradeCV and (os.clock() - lastUpgradeTick >= State.keyDelay) then
-                local keysToPress = {}
-                if State.upgradeMode == "both" then
-                    keysToPress = {"C", "V"}
-                elseif State.upgradeMode == "c" then
-                    keysToPress = {"C"}
-                else
-                    keysToPress = {"V"}
-                end
-
-                local failed = false
-                for _, k in ipairs(keysToPress) do
-                    if not (State.running and State.autoUpgradeCV) then break end
-                    local res = pressKey(k)
-                    if res == "unavailable" then
-                        disableAllKeyAutos("Lỗi: Executor không hỗ trợ giả lập phím!")
-                        failed = true
-                        break
-                    elseif res == "typing" then
-                        setKeyStatus("Tạm dừng: bạn đang gõ chữ", Theme.Warn)
-                        break
+    while State.running and task.wait(0.3) do
+        if State.autoSkipWave then
+            local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+            if playerGui then
+                local skipBtn, skipText = findSkipButton(playerGui)
+                if skipBtn then
+                    local useTap = (skipBtn == State.lastSkipBtn)
+                    local result = clickGuiButton(skipBtn, useTap)
+                    if result == "covered" then
+                        setSkipStatus("Ẩn menu bằng icon [XT] vì đang che nút [" .. skipText .. "]!", Theme.Warn)
+                    elseif result == "tapped" then
+                        setSkipStatus("Đã chạm nút [" .. skipText .. "] (" .. State.skipDelay .. "s)", Theme.Ok)
+                        State.lastSkipBtn = nil
+                    elseif result == "signal" then
+                        setSkipStatus("Đã bấm nút [" .. skipText .. "] (" .. State.skipDelay .. "s)", Theme.Ok)
+                        State.lastSkipBtn = skipBtn
                     else
-                        pressedAny = k
+                        setSkipStatus("Chưa bấm được nút [" .. skipText .. "]", Theme.Danger)
+                        State.lastSkipBtn = nil
                     end
-                    if #keysToPress > 1 then
-                        task.wait(0.05)
-                    end
-                end
-                if not failed then
-                    lastUpgradeTick = os.clock()
+                    task.wait(State.skipDelay)
+                else
+                    State.lastSkipBtn = nil
+                    setSkipStatus("Đang chờ nút Skip hiện ra...", Theme.SubText)
                 end
             end
-
-            if pressedAny then
-                local summary = getActiveKeySummary()
-                if summary ~= "" then
-                    setKeyStatus("Đang chạy: " .. summary .. "  |  Vừa bấm: [" .. pressedAny .. "]", Theme.Ok)
-                end
-            end
-
-            task.wait(0.03)
         end
     end
 end)

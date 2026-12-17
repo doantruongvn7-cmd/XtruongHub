@@ -33,45 +33,47 @@ return function(Hub)
     }
 
     local State = {
-        running         = true,
-        menuVisible     = true,
-        showStatusBar   = true,
-        barCollapsed    = false,
-        autoEnterBunker = false,
-        onlyEnterBunker = false,
-        autoJoinMatch   = false,
-        autoSkipWave    = false,
-        autoSkillQ      = false,
-        autoSkillE      = false,
-        autoSkillR      = false,
-        autoSkillT      = false,
-        autoUpGunHeal   = false,
-        autoReexec      = false,
-        ranges          = {10, 15, 25, 40},
-        rangeIndex      = 2,
-        scanRange       = 15,
-        modes           = {"survive", "raid"},
-        modeIndex       = 1,
-        selectedMode    = "survive",
-        maps            = {"today", "subway", "cargo ship", "rooftops", "any"},
-        mapIndex        = 1,
-        selectedMap     = "today",
-        diffs           = {"normal", "hard"},
-        diffIndex       = 1,
-        selectedDiff    = "normal",
-        squadSizes      = {1, 2, 3, 4},
-        squadSizeIndex  = 4,
-        squadSize       = 4,
-        matchmaking     = true,
-        waitOptions     = {"keep", "on", "off"},
-        waitIndex       = 1,
-        waitFullSquad   = "keep",
-        activeTab       = nil,
-        lastClickedBtn  = nil,
-        lastSkipBtn     = nil,
-        fps             = 0,
-        ping            = 0,
-        shortStatus     = "IDLE",
+        running           = true,
+        menuVisible       = true,
+        showStatusBar     = true,
+        barCollapsed      = false,
+        autoEnterBunker   = false,
+        onlyEnterBunker   = false,
+        bunkerSummonDelay = 0.50,
+        bunkerEnterDelay  = 0.15,
+        autoJoinMatch     = false,
+        autoSkipWave      = false,
+        autoSkillQ        = false,
+        autoSkillE        = false,
+        autoSkillR        = false,
+        autoSkillT        = false,
+        autoUpGunHeal     = false,
+        autoReexec        = false,
+        ranges            = {10, 15, 25, 40},
+        rangeIndex        = 2,
+        scanRange         = 15,
+        modes             = {"survive", "raid"},
+        modeIndex         = 1,
+        selectedMode      = "survive",
+        maps              = {"today", "subway", "cargo ship", "rooftops", "any"},
+        mapIndex          = 1,
+        selectedMap       = "today",
+        diffs             = {"normal", "hard"},
+        diffIndex         = 1,
+        selectedDiff      = "normal",
+        squadSizes        = {1, 2, 3, 4},
+        squadSizeIndex    = 4,
+        squadSize         = 4,
+        matchmaking       = true,
+        waitOptions       = {"keep", "on", "off"},
+        waitIndex         = 1,
+        waitFullSquad     = "keep",
+        activeTab         = nil,
+        lastClickedBtn    = nil,
+        lastSkipBtn       = nil,
+        fps               = 0,
+        ping              = 0,
+        shortStatus       = "IDLE",
     }
 
     local Refs = {
@@ -133,6 +135,12 @@ return function(Hub)
 
         if type(data.autoEnterBunker) == "boolean" then State.autoEnterBunker = data.autoEnterBunker end
         if type(data.onlyEnterBunker) == "boolean" then State.onlyEnterBunker = data.onlyEnterBunker end
+        if type(data.bunkerSummonDelay) == "number" then
+            State.bunkerSummonDelay = math.floor(math.clamp(data.bunkerSummonDelay, 0.10, 3.00) * 100 + 0.5) / 100
+        end
+        if type(data.bunkerEnterDelay) == "number" then
+            State.bunkerEnterDelay = math.floor(math.clamp(data.bunkerEnterDelay, 0.05, 2.00) * 100 + 0.5) / 100
+        end
         if type(data.autoJoinMatch) == "boolean" then State.autoJoinMatch = data.autoJoinMatch end
         if type(data.autoSkipWave) == "boolean" then State.autoSkipWave = data.autoSkipWave end
         if type(data.autoSkillQ) == "boolean" then State.autoSkillQ = data.autoSkillQ end
@@ -162,24 +170,26 @@ return function(Hub)
         if typeof(writefile) ~= "function" then return end
         pcall(function()
             local payload = {
-                autoEnterBunker = State.autoEnterBunker,
-                onlyEnterBunker = State.onlyEnterBunker,
-                autoJoinMatch   = State.autoJoinMatch,
-                autoSkipWave    = State.autoSkipWave,
-                autoSkillQ      = State.autoSkillQ,
-                autoSkillE      = State.autoSkillE,
-                autoSkillR      = State.autoSkillR,
-                autoSkillT      = State.autoSkillT,
-                autoUpGunHeal   = State.autoUpGunHeal,
-                autoReexec      = State.autoReexec,
-                showStatusBar   = State.showStatusBar,
-                selectedMode    = State.selectedMode,
-                selectedMap     = State.selectedMap,
-                selectedDiff    = State.selectedDiff,
-                squadSize       = State.squadSize,
-                matchmaking     = State.matchmaking,
-                waitFullSquad   = State.waitFullSquad,
-                scanRange       = State.scanRange,
+                autoEnterBunker   = State.autoEnterBunker,
+                onlyEnterBunker   = State.onlyEnterBunker,
+                bunkerSummonDelay = State.bunkerSummonDelay,
+                bunkerEnterDelay  = State.bunkerEnterDelay,
+                autoJoinMatch     = State.autoJoinMatch,
+                autoSkipWave      = State.autoSkipWave,
+                autoSkillQ        = State.autoSkillQ,
+                autoSkillE        = State.autoSkillE,
+                autoSkillR        = State.autoSkillR,
+                autoSkillT        = State.autoSkillT,
+                autoUpGunHeal     = State.autoUpGunHeal,
+                autoReexec        = State.autoReexec,
+                showStatusBar     = State.showStatusBar,
+                selectedMode      = State.selectedMode,
+                selectedMap       = State.selectedMap,
+                selectedDiff      = State.selectedDiff,
+                squadSize         = State.squadSize,
+                matchmaking       = State.matchmaking,
+                waitFullSquad     = State.waitFullSquad,
+                scanRange         = State.scanRange,
             }
             writefile(Hub.CONFIG_FILE, HttpService:JSONEncode(payload))
         end)
@@ -976,6 +986,87 @@ end
         return badge
     end
 
+    local function createStepperCard(tabInfo, title, initialVal, minVal, maxVal, stepVal, callback)
+        local val = math.floor(math.clamp(initialVal, minVal, maxVal) * 100 + 0.5) / 100
+
+        local card = Instance.new("Frame")
+        card.Size = UDim2.new(1, 0, 0, 40)
+        card.BackgroundColor3 = Theme.Card
+        card.BorderSizePixel = 0
+        card.LayoutOrder = nextCardOrder(tabInfo)
+        card.Parent = tabInfo.page
+        addCorner(card, 8)
+        addStroke(card, Theme.Divider, 1, 0.45)
+
+        local t = Instance.new("TextLabel")
+        t.Size = UDim2.new(1, -142, 1, 0)
+        t.Position = UDim2.new(0, 12, 0, 0)
+        t.BackgroundTransparency = 1
+        t.Text = title
+        t.TextColor3 = Theme.Text
+        t.Font = Enum.Font.GothamSemibold
+        t.TextSize = 11
+        t.TextXAlignment = Enum.TextXAlignment.Left
+        t.Parent = card
+
+        local minusBtn = Instance.new("TextButton")
+        minusBtn.Size = UDim2.new(0, 28, 0, 24)
+        minusBtn.AnchorPoint = Vector2.new(1, 0.5)
+        minusBtn.Position = UDim2.new(1, -96, 0.5, 0)
+        minusBtn.BackgroundColor3 = Theme.CardHover
+        minusBtn.BorderSizePixel = 0
+        minusBtn.Text = "-"
+        minusBtn.TextColor3 = Theme.Text
+        minusBtn.Font = Enum.Font.GothamBold
+        minusBtn.TextSize = 14
+        minusBtn.Parent = card
+        addCorner(minusBtn, 6)
+        addStroke(minusBtn, Theme.Divider, 1, 0.35)
+
+        local valLbl = Instance.new("TextLabel")
+        valLbl.Size = UDim2.new(0, 50, 0, 24)
+        valLbl.AnchorPoint = Vector2.new(1, 0.5)
+        valLbl.Position = UDim2.new(1, -42, 0.5, 0)
+        valLbl.BackgroundColor3 = Theme.Header
+        valLbl.BorderSizePixel = 0
+        valLbl.Text = string.format("%.2fs", val)
+        valLbl.TextColor3 = Theme.Accent
+        valLbl.Font = Enum.Font.GothamBold
+        valLbl.TextSize = 10
+        valLbl.Parent = card
+        addCorner(valLbl, 6)
+
+        local plusBtn = Instance.new("TextButton")
+        plusBtn.Size = UDim2.new(0, 28, 0, 24)
+        plusBtn.AnchorPoint = Vector2.new(1, 0.5)
+        plusBtn.Position = UDim2.new(1, -10, 0.5, 0)
+        plusBtn.BackgroundColor3 = Theme.CardHover
+        plusBtn.BorderSizePixel = 0
+        plusBtn.Text = "+"
+        plusBtn.TextColor3 = Theme.Text
+        plusBtn.Font = Enum.Font.GothamBold
+        plusBtn.TextSize = 14
+        plusBtn.Parent = card
+        addCorner(plusBtn, 6)
+        addStroke(plusBtn, Theme.Divider, 1, 0.35)
+
+        local function applyVal(newVal)
+            val = math.floor(math.clamp(newVal, minVal, maxVal) * 100 + 0.5) / 100
+            valLbl.Text = string.format("%.2fs", val)
+            if callback then callback(val) end
+        end
+
+        minusBtn.MouseButton1Click:Connect(function() applyVal(val - stepVal) end)
+        plusBtn.MouseButton1Click:Connect(function() applyVal(val + stepVal) end)
+
+        return {
+            set = function(v)
+                val = math.floor(math.clamp(v, minVal, maxVal) * 100 + 0.5) / 100
+                valLbl.Text = string.format("%.2fs", val)
+            end
+        }
+    end
+
     local function refreshStatusUI()
         local activeCount = 0
         if State.autoEnterBunker then activeCount = activeCount + 1 end
@@ -1107,6 +1198,7 @@ end
     Hub.createInfoCard     = createInfoCard
     Hub.createToggleCard   = createToggleCard
     Hub.createButtonCard   = createButtonCard
+    Hub.createStepperCard  = createStepperCard
     Hub.refreshStatusUI    = refreshStatusUI
     Hub.syncMatchUI        = syncMatchUI
     Hub.resetModalState    = function() end

@@ -1,7 +1,8 @@
--- ===== XTRUONGHUB | MAIN (ANTI-LAG CACHE + FIX ENTER BUNKER UI + AUTO PLAY + AUTO SKIP) =====
+-- ===== XTRUONGHUB | MAIN (ANTI-LAG CACHE + FIX ENTER BUNKER UI + AUTO PLAY + AUTO SKIP + AUTO SKILL Q/E/R/T & C/V) =====
 return function(Hub)
     local Players = game:GetService("Players")
     local GuiService = game:GetService("GuiService")
+    local UserInputService = game:GetService("UserInputService")
     local ProximityPromptService = game:GetService("ProximityPromptService")
     local LocalPlayer = Players.LocalPlayer
     local vimOk, VirtualInputManager = pcall(function()
@@ -26,6 +27,13 @@ return function(Hub)
     local createToggleCard   = Hub.createToggleCard
     local createButtonCard   = Hub.createButtonCard
 
+    -- Dự phòng giá trị mặc định nếu Ui chưa cập nhật
+    if State.autoSkillQ == nil then State.autoSkillQ = false end
+    if State.autoSkillE == nil then State.autoSkillE = false end
+    if State.autoSkillR == nil then State.autoSkillR = false end
+    if State.autoSkillT == nil then State.autoSkillT = false end
+    if State.autoUpGunHeal == nil then State.autoUpGunHeal = false end
+
     local ModalState = {
         mapTries    = 0,
         diffTries   = 0,
@@ -49,6 +57,7 @@ return function(Hub)
     local cachedModal = nil
     local nextFallbackSkipTick = 0
     local nextFallbackEnterTick = 0
+    local bunkerBlockSkillQ = false
 
     local function resetModalState()
         ModalState.mapTries = 0
@@ -126,6 +135,7 @@ return function(Hub)
         State.autoEnterBunker = on
         cachedEnterBtn = nil
         cachedExitBtn = nil
+        if not on then bunkerBlockSkillQ = false end
         saveConfig()
         refreshStatusUI()
     end)
@@ -219,6 +229,37 @@ return function(Hub)
         State.autoSkipWave = on
         State.lastSkipBtn = nil
         cachedSkipBtn = nil
+        saveConfig()
+        refreshStatusUI()
+    end)
+
+    createSectionTitle(tabMain, "Auto Skill")
+    Refs.skillQToggle = createToggleCard(tabMain, "Auto Skill [Q]", "Tự bấm chiêu Q", State.autoSkillQ, function(on)
+        State.autoSkillQ = on
+        saveConfig()
+        refreshStatusUI()
+    end)
+
+    Refs.skillEToggle = createToggleCard(tabMain, "Auto Skill [E]", "Tự bấm chiêu E", State.autoSkillE, function(on)
+        State.autoSkillE = on
+        saveConfig()
+        refreshStatusUI()
+    end)
+
+    Refs.skillRToggle = createToggleCard(tabMain, "Auto Skill [R]", "Tự bấm chiêu R", State.autoSkillR, function(on)
+        State.autoSkillR = on
+        saveConfig()
+        refreshStatusUI()
+    end)
+
+    Refs.skillTToggle = createToggleCard(tabMain, "Auto Skill [T]", "Tự bấm chiêu T", State.autoSkillT, function(on)
+        State.autoSkillT = on
+        saveConfig()
+        refreshStatusUI()
+    end)
+
+    Refs.upGunHealToggle = createToggleCard(tabMain, "Auto Up Gun & Heal", "Gộp tự bấm C (Heal) & V (Gun)", State.autoUpGunHeal, function(on)
+        State.autoUpGunHeal = on
         saveConfig()
         refreshStatusUI()
     end)
@@ -723,23 +764,30 @@ return function(Hub)
         return res
     end
 
-    local function pressKeyQ()
+    local function sendKey(keyCode, vkCode)
+        if UserInputService:GetFocusedTextBox() then return false end
         if vimOk and VirtualInputManager then
             local ok = pcall(function()
-                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+                VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
                 task.wait(0.05)
-                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+                VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
             end)
             if ok then return true end
         end
-        if typeof(keypress) == "function" and typeof(keyrelease) == "function" then
+        if vkCode and typeof(keypress) == "function" and typeof(keyrelease) == "function" then
             local ok = pcall(function()
-                keypress(0x51)
+                keypress(vkCode)
                 task.wait(0.05)
-                keyrelease(0x51)
+                keyrelease(vkCode)
             end)
             if ok then return true end
         end
+        return false
+    end
+
+    local function pressKeyQ()
+        if UserInputService:GetFocusedTextBox() then return false end
+        if sendKey(Enum.KeyCode.Q, 0x51) then return true end
         local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
         if playerGui then
             ensureButtonCache(playerGui)
@@ -827,20 +875,20 @@ return function(Hub)
                     ensureButtonCache(playerGui)
                 end
 
-                -- 1) Đang ở trong hầm (thấy nút Exit/Leave Bunker) -> tạm dừng Q và không tự thoát
                 if playerGui and isInsideBunker() then
+                    bunkerBlockSkillQ = true
                     lastEnterBtn = nil
                     enterTapCount = 0
                     nextFCheckAt = now + 0.8
                     lastQTick = now
                 else
-                    -- 2) Ưu tiên bấm nút xanh "Enter Bunker" trực tiếp trên màn hình
                     local enterBtn, enterText = nil, ""
                     if playerGui then
                         enterBtn, enterText = findEnterBunkerButton(playerGui)
                     end
 
                     if enterBtn then
+                        bunkerBlockSkillQ = true
                         lastQTick = now
                         if now >= lastEnterTick then
                             lastEnterTick = now + 0.45
@@ -873,7 +921,6 @@ return function(Hub)
                         lastEnterBtn = nil
                         enterTapCount = 0
 
-                        -- 3) Dự phòng ProximityPrompt (đã lọc bỏ Remove/Exit/Buy/Upgrade)
                         local foundBunkerPrompt = false
                         if now >= nextFCheckAt then
                             nextFCheckAt = now + 0.45
@@ -898,7 +945,7 @@ return function(Hub)
                             end
                         end
 
-                        -- 4) Chỉ nhấn Q triệu hồi khi chưa thấy hầm/nút vào hầm gần đó
+                        bunkerBlockSkillQ = foundBunkerPrompt
                         if (not State.onlyEnterBunker) and (not foundBunkerPrompt) and (now - lastQTick >= 1.8) then
                             lastQTick = now
                             pressKeyQ()
@@ -906,6 +953,7 @@ return function(Hub)
                     end
                 end
             else
+                bunkerBlockSkillQ = false
                 lastQTick, nextFCheckAt, lastEnterTick = 0, 0, 0
                 lastEnterBtn = nil
                 enterTapCount = 0
@@ -1078,6 +1126,62 @@ return function(Hub)
                         State.lastSkipBtn = nil
                     end
                 end
+            end
+        end
+    end)
+
+    -- ===== LUỒNG 4: AUTO SKILL [Q/E/R/T] & AUTO UP GUN/HEAL [C/V] =====
+    task.spawn(function()
+        local nextQ, nextE, nextR, nextT, nextCV = 0, 0, 0, 0, 0
+        while State.running do
+            local anySkill = State.autoSkillQ or State.autoSkillE or State.autoSkillR
+                or State.autoSkillT or State.autoUpGunHeal
+            if not anySkill then
+                nextQ, nextE, nextR, nextT, nextCV = 0, 0, 0, 0, 0
+                task.wait(0.4)
+            elseif UserInputService:GetFocusedTextBox() then
+                task.wait(0.3)
+            else
+                local now = os.clock()
+                local sentAny = false
+
+                local bunkerOwnsQ = (State.autoEnterBunker and (not State.onlyEnterBunker)) or bunkerBlockSkillQ
+                if State.autoSkillQ and (not bunkerOwnsQ) and now >= nextQ then
+                    nextQ = now + 1.8
+                    pressKeyQ()
+                    sentAny = true
+                end
+
+                if State.autoSkillE and now >= nextE then
+                    if sentAny then task.wait(0.06) end
+                    nextE = os.clock() + 1.0
+                    sendKey(Enum.KeyCode.E, 0x45)
+                    sentAny = true
+                end
+
+                if State.autoSkillR and now >= nextR then
+                    if sentAny then task.wait(0.06) end
+                    nextR = os.clock() + 1.0
+                    sendKey(Enum.KeyCode.R, 0x52)
+                    sentAny = true
+                end
+
+                if State.autoSkillT and now >= nextT then
+                    if sentAny then task.wait(0.06) end
+                    nextT = os.clock() + 1.0
+                    sendKey(Enum.KeyCode.T, 0x54)
+                    sentAny = true
+                end
+
+                if State.autoUpGunHeal and now >= nextCV then
+                    if sentAny then task.wait(0.06) end
+                    nextCV = os.clock() + 0.6
+                    sendKey(Enum.KeyCode.C, 0x43)
+                    task.wait(0.08)
+                    sendKey(Enum.KeyCode.V, 0x56)
+                end
+
+                task.wait(0.2)
             end
         end
     end)

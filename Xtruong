@@ -39,19 +39,35 @@ local State = {
     barCollapsed    = false,
     autoEnterBunker = false,
     autoJoinMatch   = false,
+    autoPressQ      = false,
+    autoEQRT        = false,
+    autoUpgradeCV   = false,
     ranges          = {10, 15, 25, 40},
     rangeIndex      = 2,
     scanRange       = 15,
     modes           = {"survive", "raid"},
     modeIndex       = 1,
     selectedMode    = "survive",
+    upgradeModes    = {"both", "c", "v"},
+    upgradeModeIdx  = 1,
+    upgradeMode     = "both",
+    keyDelays       = {0.15, 0.25, 0.5, 1.0},
+    keyDelayIdx     = 2,
+    keyDelay        = 0.25,
     activeTab       = nil,
     lastClickedBtn  = nil,
     fps             = 0,
     ping            = 0,
     bunkerStatus    = "Đang tắt",
     matchStatus     = "Đang tắt",
+    keyStatus       = "Đang tắt",
     shortStatus     = "IDLE",
+}
+
+local UPGRADE_LABELS = {
+    both = "C + V",
+    c    = "C (Súng)",
+    v    = "V (Máu)",
 }
 
 local Refs = {
@@ -533,6 +549,9 @@ local function shutdownScript()
     State.running = false
     State.autoEnterBunker = false
     State.autoJoinMatch = false
+    State.autoPressQ = false
+    State.autoEQRT = false
+    State.autoUpgradeCV = false
     for _, c in ipairs(Conns) do
         pcall(function() c:Disconnect() end)
     end
@@ -818,30 +837,46 @@ local function createButtonCard(tabInfo, title, badgeText, badgeColor, callback)
 end
 
 -- ===== CẬP NHẬT TRẠNG THÁI CHUNG & ĐỒNG BỘ MAIN <-> RAID =====
-local function refreshStatusUI()
-    local anyOn = State.autoEnterBunker or State.autoJoinMatch
-    iconDot.BackgroundColor3 = anyOn and Theme.Ok or Theme.ToggleOff
+local function getActiveKeySummary()
+    local parts = {}
+    if State.autoPressQ then table.insert(parts, "Q") end
+    if State.autoEQRT then table.insert(parts, "E-Q-R-T") end
+    if State.autoUpgradeCV then table.insert(parts, UPGRADE_LABELS[State.upgradeMode]) end
+    return table.concat(parts, " | ")
+end
 
-    if State.autoEnterBunker and State.autoJoinMatch then
-        State.shortStatus = "BOTH ON"
+local function refreshStatusUI()
+    local activeCount = 0
+    if State.autoEnterBunker then activeCount = activeCount + 1 end
+    if State.autoJoinMatch then activeCount = activeCount + 1 end
+    if State.autoPressQ then activeCount = activeCount + 1 end
+    if State.autoEQRT then activeCount = activeCount + 1 end
+    if State.autoUpgradeCV then activeCount = activeCount + 1 end
+
+    iconDot.BackgroundColor3 = (activeCount > 0) and Theme.Ok or Theme.ToggleOff
+
+    if activeCount == 0 then
+        State.shortStatus = "IDLE"
+    elseif activeCount > 1 then
+        State.shortStatus = activeCount .. " ON"
     elseif State.autoEnterBunker then
         State.shortStatus = "BUNKER"
     elseif State.autoJoinMatch then
         State.shortStatus = string.upper(State.selectedMode)
+    elseif State.autoPressQ then
+        State.shortStatus = "AUTO Q"
+    elseif State.autoEQRT then
+        State.shortStatus = "EQRT"
     else
-        State.shortStatus = "IDLE"
+        State.shortStatus = "UP " .. string.upper(State.upgradeMode == "both" and "C/V" or State.upgradeMode)
     end
+
     Refs.barStatusVal.Text = "XTRUONG • " .. State.shortStatus
 
-    if Refs.bunkerStatusLbl then
-        Refs.bunkerStatusLbl.Text = State.bunkerStatus
-    end
-    if Refs.matchStatusLbl then
-        Refs.matchStatusLbl.Text = State.matchStatus
-    end
-    if Refs.raidStatusLbl then
-        Refs.raidStatusLbl.Text = State.matchStatus
-    end
+    if Refs.bunkerStatusLbl then Refs.bunkerStatusLbl.Text = State.bunkerStatus end
+    if Refs.matchStatusLbl then Refs.matchStatusLbl.Text = State.matchStatus end
+    if Refs.raidStatusLbl then Refs.raidStatusLbl.Text = State.matchStatus end
+    if Refs.keyStatusLbl then Refs.keyStatusLbl.Text = State.keyStatus end
 end
 
 local function setMatchStatus(text, color)
@@ -849,6 +884,14 @@ local function setMatchStatus(text, color)
     if color then
         if Refs.matchStatusLbl then Refs.matchStatusLbl.TextColor3 = color end
         if Refs.raidStatusLbl then Refs.raidStatusLbl.TextColor3 = color end
+    end
+    refreshStatusUI()
+end
+
+local function setKeyStatus(text, color)
+    State.keyStatus = text
+    if color and Refs.keyStatusLbl then
+        Refs.keyStatusLbl.TextColor3 = color
     end
     refreshStatusUI()
 end
@@ -917,6 +960,54 @@ Refs.modeBadge = createButtonCard(tabMain, "Chế độ trận ưu tiên", strin
 end)
 
 Refs.matchStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Trận", "Đang tắt", 48)
+
+-- Phần mới theo đúng thứ tự: Auto Q -> Auto E Q R T -> Auto nâng Súng & Máu (C / V)
+createSectionTitle(tabMain, "Auto Phím & Nâng Cấp")
+
+Refs.qToggle = createToggleCard(tabMain, "Auto bấm Q", "Tự động nhấn phím Q lặp lại", false, function(on)
+    State.autoPressQ = on
+    local summary = getActiveKeySummary()
+    setKeyStatus(summary ~= "" and ("Đang chạy: " .. summary) or "Đang tắt", summary ~= "" and Theme.Ok or Theme.SubText)
+end)
+
+Refs.eqrtToggle = createToggleCard(tabMain, "Auto skill [E Q R T]", "Lần lượt bấm vòng E → Q → R → T", false, function(on)
+    State.autoEQRT = on
+    local summary = getActiveKeySummary()
+    setKeyStatus(summary ~= "" and ("Đang chạy: " .. summary) or "Đang tắt", summary ~= "" and Theme.Ok or Theme.SubText)
+end)
+
+Refs.cvToggle = createToggleCard(tabMain, "Auto nâng Súng & Máu [C / V]", "Tự bấm phím C (Súng) và V (Máu)", false, function(on)
+    State.autoUpgradeCV = on
+    local summary = getActiveKeySummary()
+    setKeyStatus(summary ~= "" and ("Đang chạy: " .. summary) or "Đang tắt", summary ~= "" and Theme.Ok or Theme.SubText)
+end)
+
+createButtonCard(tabMain, "Ưu tiên nâng cấp", UPGRADE_LABELS[State.upgradeMode], Color3.fromRGB(42, 96, 146), function(badge)
+    State.upgradeModeIdx = (State.upgradeModeIdx % #State.upgradeModes) + 1
+    State.upgradeMode = State.upgradeModes[State.upgradeModeIdx]
+    badge.Text = UPGRADE_LABELS[State.upgradeMode]
+    if State.upgradeMode == "both" then
+        badge.BackgroundColor3 = Color3.fromRGB(42, 96, 146)
+    elseif State.upgradeMode == "c" then
+        badge.BackgroundColor3 = Color3.fromRGB(168, 112, 42)
+    else
+        badge.BackgroundColor3 = Color3.fromRGB(162, 62, 54)
+    end
+    local summary = getActiveKeySummary()
+    if summary ~= "" then
+        setKeyStatus("Đang chạy: " .. summary, Theme.Ok)
+    else
+        refreshStatusUI()
+    end
+end)
+
+createButtonCard(tabMain, "Tốc độ bấm phím", string.format("%.2fs", State.keyDelay), Theme.AccentSoft, function(badge)
+    State.keyDelayIdx = (State.keyDelayIdx % #State.keyDelays) + 1
+    State.keyDelay = State.keyDelays[State.keyDelayIdx]
+    badge.Text = string.format("%.2fs", State.keyDelay)
+end)
+
+Refs.keyStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Phím", "Đang tắt", 48)
 
 -- Dòng 2: Event
 createSectionTitle(tabEvent, "Sự Kiện (Event)")
@@ -992,7 +1083,7 @@ trackConn(RunService.RenderStepped:Connect(function()
     end
 end))
 
--- ===== HÀM HỖ TRỢ LOGIC GAME =====
+-- ===== HÀM HỖ TRỢ LOGIC GAME & GIẢ LẬP PHÍM =====
 local matchKeywords = {
     "play", "start", "ready", "join", "replay", "retry", "again",
     "vào trận", "bắt đầu", "sẵn sàng", "chơi lại", "vào game", "tiếp tục"
@@ -1002,6 +1093,43 @@ local blacklistKeywords = {
     "cancel", "hủy", "settings", "cài đặt", "crates", "pets",
     "classes", "upgrades", "guns", "events", "emotes"
 }
+
+local KEY_MAP = {
+    Q = { enum = Enum.KeyCode.Q, vk = 0x51 },
+    E = { enum = Enum.KeyCode.E, vk = 0x45 },
+    R = { enum = Enum.KeyCode.R, vk = 0x52 },
+    T = { enum = Enum.KeyCode.T, vk = 0x54 },
+    C = { enum = Enum.KeyCode.C, vk = 0x43 },
+    V = { enum = Enum.KeyCode.V, vk = 0x56 },
+}
+
+local function pressKey(keyName)
+    if UserInputService:GetFocusedTextBox() then
+        return "typing"
+    end
+    local info = KEY_MAP[keyName]
+    if not info then return "invalid" end
+
+    if vimOk and VirtualInputManager then
+        local ok = pcall(function()
+            VirtualInputManager:SendKeyEvent(true, info.enum, false, game)
+            task.wait(0.04)
+            VirtualInputManager:SendKeyEvent(false, info.enum, false, game)
+        end)
+        if ok then return "vim" end
+    end
+
+    if typeof(keypress) == "function" and typeof(keyrelease) == "function" then
+        local ok = pcall(function()
+            keypress(info.vk)
+            task.wait(0.04)
+            keyrelease(info.vk)
+        end)
+        if ok then return "vk" end
+    end
+
+    return "unavailable"
+end
 
 local function trim(s)
     return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
@@ -1242,6 +1370,110 @@ task.spawn(function()
                     task.wait(1.8)
                 end
             end
+        end
+    end
+end)
+
+-- ===== LUỒNG 3: AUTO BẤM Q / E-Q-R-T / C-V (DÙNG CHUNG BỘ ĐẾM TRÁNH KẸT PHÍM) =====
+local eqrtOrder = {"E", "Q", "R", "T"}
+local eqrtIdx = 1
+local lastQTick = 0
+local lastSkillTick = 0
+local lastUpgradeTick = 0
+
+local function disableAllKeyAutos(reason)
+    State.autoPressQ = false
+    State.autoEQRT = false
+    State.autoUpgradeCV = false
+    if Refs.qToggle then Refs.qToggle.set(false) end
+    if Refs.eqrtToggle then Refs.eqrtToggle.set(false) end
+    if Refs.cvToggle then Refs.cvToggle.set(false) end
+    setKeyStatus(reason, Theme.Danger)
+end
+
+task.spawn(function()
+    while State.running do
+        if not (State.autoPressQ or State.autoEQRT or State.autoUpgradeCV) then
+            task.wait(0.15)
+        else
+            local now = os.clock()
+            local pressedAny = nil
+
+            -- 1. Auto bấm Q
+            if State.running and State.autoPressQ and (now - lastQTick >= State.keyDelay) then
+                local res = pressKey("Q")
+                if res == "unavailable" then
+                    disableAllKeyAutos("Lỗi: Executor không hỗ trợ giả lập phím!")
+                elseif res == "typing" then
+                    setKeyStatus("Tạm dừng: bạn đang gõ chữ", Theme.Warn)
+                else
+                    pressedAny = "Q"
+                end
+                lastQTick = os.clock()
+            end
+
+            -- 2. Auto E -> Q -> R -> T
+            if State.running and State.autoEQRT and (os.clock() - lastSkillTick >= State.keyDelay) then
+                local key = eqrtOrder[eqrtIdx]
+                eqrtIdx = (eqrtIdx % #eqrtOrder) + 1
+                -- Nếu Auto bấm Q đã bật riêng thì bỏ qua Q ở vòng này để tránh trùng nhịp
+                if State.autoPressQ and key == "Q" then
+                    key = eqrtOrder[eqrtIdx]
+                    eqrtIdx = (eqrtIdx % #eqrtOrder) + 1
+                end
+                local res = pressKey(key)
+                if res == "unavailable" then
+                    disableAllKeyAutos("Lỗi: Executor không hỗ trợ giả lập phím!")
+                elseif res == "typing" then
+                    setKeyStatus("Tạm dừng: bạn đang gõ chữ", Theme.Warn)
+                else
+                    pressedAny = key
+                end
+                lastSkillTick = os.clock()
+            end
+
+            -- 3. Auto nâng Súng & Máu (C / V)
+            if State.running and State.autoUpgradeCV and (os.clock() - lastUpgradeTick >= State.keyDelay) then
+                local keysToPress = {}
+                if State.upgradeMode == "both" then
+                    keysToPress = {"C", "V"}
+                elseif State.upgradeMode == "c" then
+                    keysToPress = {"C"}
+                else
+                    keysToPress = {"V"}
+                end
+
+                local failed = false
+                for _, k in ipairs(keysToPress) do
+                    if not (State.running and State.autoUpgradeCV) then break end
+                    local res = pressKey(k)
+                    if res == "unavailable" then
+                        disableAllKeyAutos("Lỗi: Executor không hỗ trợ giả lập phím!")
+                        failed = true
+                        break
+                    elseif res == "typing" then
+                        setKeyStatus("Tạm dừng: bạn đang gõ chữ", Theme.Warn)
+                        break
+                    else
+                        pressedAny = k
+                    end
+                    if #keysToPress > 1 then
+                        task.wait(0.05)
+                    end
+                end
+                if not failed then
+                    lastUpgradeTick = os.clock()
+                end
+            end
+
+            if pressedAny then
+                local summary = getActiveKeySummary()
+                if summary ~= "" then
+                    setKeyStatus("Đang chạy: " .. summary .. "  |  Vừa bấm: [" .. pressedAny .. "]", Theme.Ok)
+                end
+            end
+
+            task.wait(0.03)
         end
     end
 end)

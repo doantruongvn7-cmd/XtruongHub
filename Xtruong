@@ -1,0 +1,277 @@
+-- ===== TEMPLATE BẢNG MENU - XTRUONGHUB =====
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+-- 1. Chọn nơi đặt GUI an toàn
+local function getSafeGuiParent()
+    if typeof(gethui) == "function" then
+        return gethui()
+    end
+    local ok, coreGui = pcall(function()
+        return game:GetService("CoreGui")
+    end)
+    if ok and coreGui then
+        return coreGui
+    end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local UI_NAME = "XtruongHubMenu"
+local parentGui = getSafeGuiParent()
+
+-- Xóa menu cũ nếu bấm Execute lại
+local oldGui = parentGui:FindFirstChild(UI_NAME)
+if oldGui then
+    oldGui:Destroy()
+end
+
+-- Biến điều khiển vòng lặp chung
+local running = true
+
+-- 2. Tạo ScreenGui và Khung chính
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = UI_NAME
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = parentGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 260, 0, 280)
+mainFrame.Position = UDim2.new(0.5, -130, 0.25, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(24, 26, 34)
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = mainFrame
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(70, 78, 96)
+mainStroke.Thickness = 1.5
+mainStroke.Parent = mainFrame
+
+-- 3. Thanh tiêu đề (TopBar) + nút thu gọn / đóng
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 34)
+topBar.BackgroundColor3 = Color3.fromRGB(34, 38, 50)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -72, 1, 0)
+titleLabel.Position = UDim2.new(0, 10, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "XtruongHub"
+titleLabel.TextColor3 = Color3.fromRGB(240, 244, 255)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 13
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = topBar
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 26, 0, 24)
+minBtn.Position = UDim2.new(1, -60, 0, 5)
+minBtn.BackgroundColor3 = Color3.fromRGB(54, 60, 76)
+minBtn.Text = "-"
+minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 15
+minBtn.Parent = topBar
+
+local minCorner = Instance.new("UICorner")
+minCorner.CornerRadius = UDim.new(0, 6)
+minCorner.Parent = minBtn
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 26, 0, 24)
+closeBtn.Position = UDim2.new(1, -30, 0, 5)
+closeBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 65)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.Parent = topBar
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.Parent = closeBtn
+
+-- 4. Khung chứa tự xếp dọc và tự cuộn
+local container = Instance.new("ScrollingFrame")
+container.Size = UDim2.new(1, -16, 1, -46)
+container.Position = UDim2.new(0, 8, 0, 40)
+container.BackgroundTransparency = 1
+container.BorderSizePixel = 0
+container.ScrollBarThickness = 4
+container.AutomaticCanvasSize = Enum.AutomaticSize.Y
+container.CanvasSize = UDim2.new(0, 0, 0, 0)
+container.Parent = mainFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 😎
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = container
+
+local containerPadding = Instance.new("UIPadding")
+containerPadding.PaddingRight = UDim.new(0, 4)
+containerPadding.Parent = container
+
+-- 5. Hỗ trợ kéo thả menu (PC & điện thoại)
+local dragging = false
+local dragInput, dragStart, startPos
+
+topBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = mainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+topBar.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+local dragConn = UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        mainFrame.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+local isMinimized = false
+minBtn.MouseButton1Click:Connect(function()
+    isMinimized = not isMinimized
+    if isMinimized then
+        mainFrame.Size = UDim2.new(0, 260, 0, 34)
+        minBtn.Text = "+"
+    else
+        mainFrame.Size = UDim2.new(0, 260, 0, 280)
+        minBtn.Text = "-"
+    end
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    running = false
+    dragConn:Disconnect()
+    screenGui:Destroy()
+end)
+
+-- 6. Các hàm tạo thành phần nhanh
+local layoutOrder = 0
+local function nextOrder()
+    layoutOrder = layoutOrder + 1
+    return layoutOrder
+end
+
+local function addLabel(text)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 0, 22)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = Color3.fromRGB(165, 175, 198)
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.LayoutOrder = nextOrder()
+    lbl.Parent = container
+    return lbl
+end
+
+local function addButton(text, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 36)
+    btn.BackgroundColor3 = Color3.fromRGB(48, 56, 74)
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(240, 244, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 12
+    btn.LayoutOrder = nextOrder()
+    btn.Parent = container
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 😎
+    corner.Parent = btn
+
+    btn.MouseButton1Click:Connect(function()
+        if callback then callback() end
+    end)
+    return btn
+end
+
+local function addToggle(text, defaultState, callback)
+    local state = (defaultState == true)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 36)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 12
+    btn.LayoutOrder = nextOrder()
+    btn.Parent = container
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 😎
+    corner.Parent = btn
+
+    local function updateVisual()
+        if state then
+            btn.Text = text .. ": BẬT"
+            btn.BackgroundColor3 = Color3.fromRGB(42, 155, 88)
+        else
+            btn.Text = text .. ": TẮT"
+            btn.BackgroundColor3 = Color3.fromRGB(165, 52, 58)
+        end
+    end
+    updateVisual()
+
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        updateVisual()
+        if callback then callback(state) end
+    end)
+    return btn
+end
+
+-- ===== PHẦN THÊM NÚT CỦA BẠN (SỬA TỪ ĐÂY TRỞ XUỐNG) =====
+local statusLabel = addLabel("Trạng thái: Sẵn sàng")
+
+local autoSample = false
+addToggle("Auto Mẫu", false, function(on)
+    autoSample = on
+    if on then
+        statusLabel.Text = "Trạng thái: Đang chạy Auto Mẫu"
+    else
+        statusLabel.Text = "Trạng thái: Đã tắt Auto Mẫu"
+    end
+end)
+
+addButton("Chạy thử 1 lần", function()
+    statusLabel.Text = "Trạng thái: Đã bấm nút!"
+    print("Xin chào từ XtruongHub!")
+end)
+
+-- Vòng lặp ngầm gắn với công tắc
+task.spawn(function()
+    while running and task.wait(0.5) do
+        if autoSample then
+            -- Đặt code chạy lặp ở đây
+        end
+    end
+end)

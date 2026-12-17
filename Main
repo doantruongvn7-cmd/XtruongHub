@@ -1,7 +1,8 @@
--- ===== XTRUONGHUB | MAIN (AUTO BUNKER [Q/F] + AUTO PLAY NEW SQUAD + AUTO SKIP) =====
+-- ===== XTRUONGHUB | MAIN (ANTI-LAG CACHE + FIX ENTER BUNKER UI + AUTO PLAY + AUTO SKIP) =====
 return function(Hub)
     local Players = game:GetService("Players")
     local GuiService = game:GetService("GuiService")
+    local ProximityPromptService = game:GetService("ProximityPromptService")
     local LocalPlayer = Players.LocalPlayer
     local vimOk, VirtualInputManager = pcall(function()
         return game:GetService("VirtualInputManager")
@@ -18,6 +19,7 @@ return function(Hub)
     local notifyThrottled    = Hub.notifyThrottled
     local getMapLabel        = Hub.getMapLabel
     local getWaitLabel       = Hub.getWaitLabel
+    local trackConn          = Hub.trackConn
     local refreshStatusUI    = Hub.refreshStatusUI
     local syncMatchUI        = Hub.syncMatchUI
     local createSectionTitle = Hub.createSectionTitle
@@ -35,6 +37,19 @@ return function(Hub)
         lastMapKey  = nil,
     }
 
+    -- Bộ đệm giảm lag (tránh gọi GetDescendants liên tục)
+    local promptCache = {}
+    local promptCacheReady = false
+    local buttonCache = {}
+    local buttonCacheReady = false
+    local cachedSkipBtn = nil
+    local cachedEnterBtn = nil
+    local cachedExitBtn = nil
+    local cachedBunkerBtn = nil
+    local cachedModal = nil
+    local nextFallbackSkipTick = 0
+    local nextFallbackEnterTick = 0
+
     local function resetModalState()
         ModalState.mapTries = 0
         ModalState.diffTries = 0
@@ -44,18 +59,78 @@ return function(Hub)
         ModalState.lastBtn = nil
         ModalState.lastBtnKind = nil
         ModalState.lastMapKey = nil
+        cachedModal = nil
     end
     Hub.resetModalState = resetModalState
 
+    local function ensurePromptCache()
+        if promptCacheReady then return end
+        promptCacheReady = true
+
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("ProximityPrompt") then
+                promptCache[obj] = true
+            end
+        end
+
+        trackConn(workspace.DescendantAdded:Connect(function(obj)
+            if obj:IsA("ProximityPrompt") then
+                promptCache[obj] = true
+            end
+        end))
+
+        trackConn(workspace.DescendantRemoving:Connect(function(obj)
+            if promptCache[obj] then
+                promptCache[obj] = nil
+            end
+        end))
+
+        pcall(function()
+            trackConn(ProximityPromptService.PromptShown:Connect(function(prompt)
+                if prompt and prompt:IsA("ProximityPrompt") then
+                    promptCache[prompt] = true
+                end
+            end))
+        end)
+    end
+
+    local function ensureButtonCache(playerGui)
+        if buttonCacheReady or not playerGui then return end
+        buttonCacheReady = true
+
+        for _, obj in ipairs(playerGui:GetDescendants()) do
+            if obj:IsA("GuiButton") and not obj:IsDescendantOf(screenGui) then
+                buttonCache[obj] = true
+            end
+        end
+
+        trackConn(playerGui.DescendantAdded:Connect(function(obj)
+            if obj:IsA("GuiButton") and not obj:IsDescendantOf(screenGui) then
+                buttonCache[obj] = true
+            end
+        end))
+
+        trackConn(playerGui.DescendantRemoving:Connect(function(obj)
+            if buttonCache[obj] then buttonCache[obj] = nil end
+            if cachedSkipBtn == obj then cachedSkipBtn = nil end
+            if cachedEnterBtn == obj then cachedEnterBtn = nil end
+            if cachedExitBtn == obj then cachedExitBtn = nil end
+            if cachedBunkerBtn == obj then cachedBunkerBtn = nil end
+            if cachedModal == obj then cachedModal = nil end
+        end))
+    end
+
     -- ===== GIAO DIỆN TAB MAIN =====
     createSectionTitle(tabMain, "Auto Bunker")
-    Refs.bunkerToggle = createToggleCard(tabMain, "Auto Bunker", "Tự triệu hồi [Q] & vào hầm [F]", State.autoEnterBunker, function(on)
+    Refs.bunkerToggle = createToggleCard(tabMain, "Auto Bunker", "Triệu hồi [Q] & bấm vào hầm", State.autoEnterBunker, function(on)
         State.autoEnterBunker = on
+        cachedEnterBtn = nil
+        cachedExitBtn = nil
         saveConfig()
         refreshStatusUI()
     end)
 
-    Refs.onlyEnterToggle = createToggleCard(tabMain, "Chỉ vào", "Chỉ bật [F], tắt triệu hồi [Q]", State.onlyEnterBunker, function(on)
+    Refs.onlyEnterToggle = createToggleCard(tabMain, "Chỉ vào", "Chỉ vào hầm, tắt triệu hồi [Q]", State.onlyEnterBunker, function(on)
         State.onlyEnterBunker = on
         saveConfig()
         refreshStatusUI()
@@ -143,11 +218,12 @@ return function(Hub)
     Refs.skipToggle = createToggleCard(tabMain, "Auto Skip", "Tự bấm nút Skip", State.autoSkipWave, function(on)
         State.autoSkipWave = on
         State.lastSkipBtn = nil
+        cachedSkipBtn = nil
         saveConfig()
         refreshStatusUI()
     end)
 
-    -- ===== HÀM HỖ TRỢ QUÉT GUI =====
+    -- ===== HÀM HỖ TRỢ QUÉT GUI NHẸ =====
     local matchKeywords = {
         "play", "start", "ready", "join", "replay", "retry", "again",
         "vào trận", "bắt đầu", "sẵn sàng", "chơi lại", "vào game", "tiếp tục"
@@ -162,19 +238,26 @@ return function(Hub)
     local skipBlacklist = {
         "robux", "buy", "mua", "shop", "xtruong", "tutorial", "hướng dẫn", "cutscene", "auto skip"
     }
+    local blockedPromptKeywords = {
+        "remove", "delete", "sell", "buy", "exit", "leave", "destroy", "upgrade",
+        "xóa", "gỡ", "bán", "mua", "thoát", "rời", "nâng cấp"
+    }
     local knownMaps = {"subway", "cargo ship", "rooftops"}
 
     local function cleanGuiText(s)
         if type(s) ~= "string" then return "" end
         local noTags = string.gsub(s, "<[^>]->", "")
-        return (string.gsub(noTags, "^%s*(.-)%s*$", "%1"))
+        local squished = string.gsub(noTags, "%s+", " ")
+        return (string.gsub(squished, "^%s*(.-)%s*$", "%1"))
     end
 
     local function isGuiVisible(guiObj)
+        if not guiObj or not guiObj.Parent then return false end
+        if guiObj:IsA("GuiObject") and not guiObj.Visible then return false end
         if guiObj:IsDescendantOf(screenGui) then return false end
-        local current = guiObj
+        local current = guiObj.Parent
         while current do
-            if current:IsA("ScreenGui") then
+            if current:IsA("LayerCollector") then
                 return current.Enabled
             elseif current:IsA("GuiObject") then
                 if not current.Visible then return false end
@@ -203,6 +286,20 @@ return function(Hub)
         return foundText or ""
     end
 
+    local function buttonMatchesText(btn, matcherFn)
+        if btn:IsA("TextButton") then
+            local t = cleanGuiText(btn.Text)
+            if matcherFn(t) then return t end
+        end
+        for _, child in ipairs(btn:GetDescendants()) do
+            if child:IsA("TextLabel") and child.Visible then
+                local t = cleanGuiText(child.Text)
+                if matcherFn(t) then return t end
+            end
+        end
+        return nil
+    end
+
     local function isModeButtonText(rawText, modeName)
         if rawText == "" or #rawText > 16 then return false end
         return string.find(string.lower(rawText), modeName, 1, true) ~= nil
@@ -227,6 +324,28 @@ return function(Hub)
             if string.find(cleaned, bad, 1, true) then return false end
         end
         return cleaned == "skip" or string.match(cleaned, "^skip[%s%!%(%[%+%-%:]") ~= nil
+    end
+
+    local function isEnterBunkerText(rawText)
+        local cleaned = string.lower(cleanGuiText(rawText))
+        if cleaned == "" or #cleaned > 28 then return false end
+        if string.find(cleaned, "auto bunker", 1, true)
+            or string.find(cleaned, "remove", 1, true)
+            or string.find(cleaned, "exit", 1, true)
+            or string.find(cleaned, "leave", 1, true) then
+            return false
+        end
+        return string.find(cleaned, "enter bunker", 1, true) ~= nil
+            or string.find(cleaned, "vào hầm", 1, true) ~= nil
+    end
+
+    local function isExitBunkerText(rawText)
+        local cleaned = string.lower(cleanGuiText(rawText))
+        if cleaned == "" or #cleaned > 28 then return false end
+        return string.find(cleaned, "exit bunker", 1, true) ~= nil
+            or string.find(cleaned, "leave bunker", 1, true) ~= nil
+            or string.find(cleaned, "thoát hầm", 1, true) ~= nil
+            or string.find(cleaned, "rời hầm", 1, true) ~= nil
     end
 
     local function isHighlightColor3(c)
@@ -255,72 +374,163 @@ return function(Hub)
         return false
     end
 
-    local function findButtonByText(root, matcherFn, minW, minH, maxArea)
+    local function findButtonFromCache(matcherFn, minW, minH, maxArea)
         local bestBtn, bestArea, bestText = nil, math.huge, ""
         local mW, mH, mArea = minW or 16, minH or 14, maxArea or 180000
-
-        for _, obj in ipairs(root:GetDescendants()) do
-            if obj:IsA("GuiButton") and isGuiVisible(obj) then
-                local sz = obj.AbsoluteSize
+        for btn in pairs(buttonCache) do
+            if not btn.Parent then
+                buttonCache[btn] = nil
+            elseif isGuiVisible(btn) then
+                local sz = btn.AbsoluteSize
                 local area = sz.X * sz.Y
-                if sz.X >= mW and sz.Y >= mH and area < mArea then
-                    local matchedText = nil
-                    if obj:IsA("TextButton") and matcherFn(cleanGuiText(obj.Text)) then
-                        matchedText = cleanGuiText(obj.Text)
-                    else
-                        for _, child in ipairs(obj:GetDescendants()) do
-                            if child:IsA("TextLabel") and isGuiVisible(child) and matcherFn(cleanGuiText(child.Text)) then
-                                matchedText = cleanGuiText(child.Text)
-                                break
-                            end
-                        end
+                if sz.X >= mW and sz.Y >= mH and area < mArea and area < bestArea then
+                    local matchedText = buttonMatchesText(btn, matcherFn)
+                    if matchedText then
+                        bestBtn, bestArea, bestText = btn, area, matchedText
                     end
-                    if matchedText and area < bestArea then
-                        bestBtn, bestArea, bestText = obj, area, matchedText
-                    end
-                end
-            end
-        end
-        if bestBtn then return bestBtn, bestText end
-
-        for _, obj in ipairs(root:GetDescendants()) do
-            if obj:IsA("TextLabel") and isGuiVisible(obj) and matcherFn(cleanGuiText(obj.Text)) then
-                local lcx = obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
-                local lcy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5
-                local ancestor, depth = obj.Parent, 0
-                while ancestor and ancestor ~= root and depth < 3 do
-                    for _, sib in ipairs(ancestor:GetDescendants()) do
-                        if sib:IsA("GuiButton") and isGuiVisible(sib) then
-                            local bp, bs = sib.AbsolutePosition, sib.AbsoluteSize
-                            local area = bs.X * bs.Y
-                            if bs.X >= mW and bs.Y >= mH and area < mArea
-                                and lcx >= bp.X and lcx <= bp.X + bs.X
-                                and lcy >= bp.Y and lcy <= bp.Y + bs.Y
-                                and area < bestArea then
-                                bestBtn, bestArea, bestText = sib, area, cleanGuiText(obj.Text)
-                            end
-                        end
-                    end
-                    if bestBtn then break end
-                    ancestor = ancestor.Parent
-                    depth = depth + 1
                 end
             end
         end
         return bestBtn, bestText
     end
 
-    local function findSkipButton(playerGui)
-        return findButtonByText(playerGui, isSkipText, 20, 14, 180000)
+    local function findButtonByText(root, matcherFn, minW, minH, maxArea)
+        local bestBtn, bestArea, bestText = nil, math.huge, ""
+        local mW, mH, mArea = minW or 16, minH or 14, maxArea or 180000
+        for _, obj in ipairs(root:GetDescendants()) do
+            if obj:IsA("GuiButton") and isGuiVisible(obj) then
+                local sz = obj.AbsoluteSize
+                local area = sz.X * sz.Y
+                if sz.X >= mW and sz.Y >= mH and area < mArea and area < bestArea then
+                    local matchedText = buttonMatchesText(obj, matcherFn)
+                    if matchedText then
+                        bestBtn, bestArea, bestText = obj, area, matchedText
+                    end
+                end
+            end
+        end
+        return bestBtn, bestText
     end
 
-    local function findBunkerSkillButton(playerGui)
-        return findButtonByText(playerGui, function(t) return string.lower(t) == "bunker" end, 30, 30, 80000)
+    local function findLabelButtonFallback(playerGui, matcherFn, minW, minH, maxArea)
+        local mW, mH, mArea = minW or 20, minH or 14, maxArea or 180000
+        for _, sg in ipairs(playerGui:GetChildren()) do
+            if sg:IsA("LayerCollector") and sg.Enabled and sg ~= screenGui then
+                for _, obj in ipairs(sg:GetDescendants()) do
+                    if obj:IsA("TextLabel") and obj.Visible and matcherFn(obj.Text) and isGuiVisible(obj) then
+                        local lcx = obj.AbsolutePosition.X + obj.AbsoluteSize.X * 0.5
+                        local lcy = obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5
+                        local ancestor, depth = obj.Parent, 0
+                        while ancestor and ancestor ~= sg and depth < 3 do
+                            for _, sib in ipairs(ancestor:GetDescendants()) do
+                                if sib:IsA("GuiButton") and isGuiVisible(sib) then
+                                    local bp, bs = sib.AbsolutePosition, sib.AbsoluteSize
+                                    local area = bs.X * bs.Y
+                                    if bs.X >= mW and bs.Y >= mH and area < mArea
+                                        and lcx >= bp.X and lcx <= bp.X + bs.X
+                                        and lcy >= bp.Y and lcy <= bp.Y + bs.Y then
+                                        return sib, cleanGuiText(obj.Text)
+                                    end
+                                end
+                            end
+                            ancestor = ancestor.Parent
+                            depth = depth + 1
+                        end
+                    end
+                end
+            end
+        end
+        return nil, ""
+    end
+
+    local function findSkipButton(playerGui)
+        if cachedSkipBtn then
+            if cachedSkipBtn.Parent and isGuiVisible(cachedSkipBtn) then
+                local txt = buttonMatchesText(cachedSkipBtn, isSkipText)
+                if txt then return cachedSkipBtn, txt end
+            else
+                cachedSkipBtn = nil
+            end
+        end
+
+        local btn, txt = findButtonFromCache(isSkipText, 20, 14, 180000)
+        if btn then
+            cachedSkipBtn = btn
+            return btn, txt
+        end
+
+        local now = os.clock()
+        if now >= nextFallbackSkipTick then
+            nextFallbackSkipTick = now + 3.0
+            local fBtn, fTxt = findLabelButtonFallback(playerGui, isSkipText, 20, 14, 180000)
+            if fBtn then
+                cachedSkipBtn = fBtn
+                return fBtn, fTxt
+            end
+        end
+        return nil, ""
+    end
+
+    local function findEnterBunkerButton(playerGui)
+        if cachedEnterBtn then
+            if cachedEnterBtn.Parent and isGuiVisible(cachedEnterBtn) then
+                local txt = buttonMatchesText(cachedEnterBtn, isEnterBunkerText)
+                if txt then return cachedEnterBtn, txt end
+            else
+                cachedEnterBtn = nil
+            end
+        end
+
+        local btn, txt = findButtonFromCache(isEnterBunkerText, 40, 20, 260000)
+        if btn then
+            cachedEnterBtn = btn
+            return btn, txt
+        end
+
+        local now = os.clock()
+        if now >= nextFallbackEnterTick then
+            nextFallbackEnterTick = now + 1.5
+            local fBtn, fTxt = findLabelButtonFallback(playerGui, isEnterBunkerText, 40, 20, 260000)
+            if fBtn then
+                cachedEnterBtn = fBtn
+                return fBtn, fTxt
+            end
+        end
+        return nil, ""
+    end
+
+    local function isInsideBunker()
+        if cachedExitBtn then
+            if cachedExitBtn.Parent and isGuiVisible(cachedExitBtn) then
+                local txt = buttonMatchesText(cachedExitBtn, isExitBunkerText)
+                if txt then return true end
+            end
+            cachedExitBtn = nil
+        end
+
+        local btn = findButtonFromCache(isExitBunkerText, 30, 18, 260000)
+        if btn then
+            cachedExitBtn = btn
+            return true
+        end
+        return false
+    end
+
+    local function findBunkerSkillButton()
+        if cachedBunkerBtn then
+            if cachedBunkerBtn.Parent and isGuiVisible(cachedBunkerBtn) then
+                return cachedBunkerBtn
+            end
+            cachedBunkerBtn = nil
+        end
+        local btn = findButtonFromCache(function(t) return string.lower(t) == "bunker" end, 30, 30, 80000)
+        cachedBunkerBtn = btn
+        return btn
     end
 
     local function hasVisibleKeyword(root, keyword)
         for _, obj in ipairs(root:GetDescendants()) do
-            if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and isGuiVisible(obj) then
+            if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
                 local txt = string.lower(cleanGuiText(obj.Text))
                 if txt ~= "" and string.find(txt, keyword, 1, true) then return true end
             end
@@ -329,29 +539,36 @@ return function(Hub)
     end
 
     local function findNewSquadModal(playerGui)
-        local anchor = nil
-        for _, obj in ipairs(playerGui:GetDescendants()) do
-            if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and isGuiVisible(obj) then
-                local txt = string.lower(cleanGuiText(obj.Text))
-                if txt == "new squad" then
-                    anchor = obj
-                    break
-                elseif txt ~= "" and #txt <= 24 and string.find(txt, "create squad", 1, true) then
-                    anchor = obj
-                end
+        if cachedModal then
+            if cachedModal.Parent and isGuiVisible(cachedModal) then
+                return cachedModal
             end
+            cachedModal = nil
         end
-        if not anchor then return nil end
 
-        local cur = anchor.Parent
-        while cur and cur ~= playerGui and not cur:IsA("ScreenGui") do
-            if cur:IsA("GuiObject") and cur.AbsoluteSize.X >= 220 and cur.AbsoluteSize.Y >= 140 then
-                if hasVisibleKeyword(cur, "create squad")
-                    and (hasVisibleKeyword(cur, "cancel") or hasVisibleKeyword(cur, "difficulty") or hasVisibleKeyword(cur, "squad size")) then
-                    return cur
+        for btn in pairs(buttonCache) do
+            if not btn.Parent then
+                buttonCache[btn] = nil
+            elseif isGuiVisible(btn) then
+                local hit = buttonMatchesText(btn, function(t)
+                    local low = string.lower(t)
+                    return #low <= 28 and string.find(low, "create squad", 1, true) ~= nil
+                end)
+                if hit then
+                    local cur = btn.Parent
+                    while cur and cur ~= playerGui and not cur:IsA("ScreenGui") do
+                        if cur:IsA("GuiObject") and cur.AbsoluteSize.X >= 220 and cur.AbsoluteSize.Y >= 140 then
+                            if hasVisibleKeyword(cur, "cancel")
+                                or hasVisibleKeyword(cur, "difficulty")
+                                or hasVisibleKeyword(cur, "squad size") then
+                                cachedModal = cur
+                                return cur
+                            end
+                        end
+                        cur = cur.Parent
+                    end
                 end
             end
-            cur = cur.Parent
         end
         return nil
     end
@@ -359,7 +576,7 @@ return function(Hub)
     local function getModalMapState(modal)
         local mapName, mapLbl, hasToday = nil, nil, false
         for _, obj in ipairs(modal:GetDescendants()) do
-            if obj:IsA("TextLabel") and isGuiVisible(obj) then
+            if obj:IsA("TextLabel") and obj.Visible then
                 local lower = string.lower(cleanGuiText(obj.Text))
                 if lower ~= "" then
                     if string.find(lower, "today's map", 1, true) or string.find(lower, "todays map", 1, true) then
@@ -387,7 +604,7 @@ return function(Hub)
 
         local bestArrow, bestX, explicitRight = nil, -math.huge, nil
         for _, obj in ipairs(modal:GetDescendants()) do
-            if obj:IsA("GuiButton") and isGuiVisible(obj) then
+            if obj:IsA("GuiButton") and obj.Visible then
                 local sz, pos = obj.AbsoluteSize, obj.AbsolutePosition
                 local cx, cy = pos.X + sz.X * 0.5, pos.Y + sz.Y * 0.5
                 if sz.X >= 10 and sz.X <= 85 and sz.Y >= 10 and sz.Y <= 85
@@ -436,7 +653,7 @@ return function(Hub)
     local function isWaitFullSquadActive(btn)
         if hasHighlightColor(btn) then return true end
         for _, child in ipairs(btn:GetDescendants()) do
-            if child:IsA("TextLabel") and isGuiVisible(child) then
+            if child:IsA("TextLabel") and child.Visible then
                 local c = string.lower(cleanGuiText(child.Text))
                 if c == "✓" or c == "✔" or c == "on" then return true end
             end
@@ -474,7 +691,7 @@ return function(Hub)
 
         local ok = pcall(function()
             VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
-            task.wait(0.05)
+            task.wait(0.06)
             VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
         end)
         return ok and "tapped" or "fail"
@@ -525,7 +742,8 @@ return function(Hub)
         end
         local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
         if playerGui then
-            local skillBtn = findBunkerSkillButton(playerGui)
+            ensureButtonCache(playerGui)
+            local skillBtn = findBunkerSkillButton()
             if skillBtn then
                 local res = clickGuiButton(skillBtn, false)
                 if res == "signal" or res == "tapped" then return true end
@@ -543,63 +761,165 @@ return function(Hub)
         return nil
     end
 
-    -- ===== LUỒNG 1: AUTO BUNKER [Q/F] =====
-    local lastQTick, lastFTick, fppWarned = 0, 0, false
-    task.spawn(function()
-        while State.running and task.wait(0.15) do
-            if State.autoEnterBunker then
-                local now = os.clock()
-                if (not State.onlyEnterBunker) and (now - lastQTick >= 1.2) then
-                    lastQTick = now
-                    pressKeyQ()
-                end
-                if now - lastFTick >= 2.0 then
-                    if typeof(fireproximityprompt) ~= "function" then
-                        if not fppWarned then
-                            fppWarned = true
-                            notify("XtruongHub", "Executor không hỗ trợ fireproximityprompt!")
-                        end
-                        if State.onlyEnterBunker then
-                            State.autoEnterBunker = false
-                            if Refs.bunkerToggle then Refs.bunkerToggle.set(false) end
-                            saveConfig()
-                            refreshStatusUI()
-                        end
-                    else
-                        local character = LocalPlayer.Character
-                        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-                        if rootPart then
-                            local bestPrompt, bestDist = nil, State.scanRange
-                            for _, obj in ipairs(workspace:GetDescendants()) do
-                                if obj:IsA("ProximityPrompt") and obj.Enabled then
-                                    local promptPos = getPromptPosition(obj)
-                                    if promptPos then
-                                        local dist = (rootPart.Position - promptPos).Magnitude
-                                        if dist <= bestDist then
-                                            bestDist, bestPrompt = dist, obj
-                                        end
-                                    end
+    local function isBlockedPromptText(text)
+        local low = string.lower(cleanGuiText(text))
+        if low == "" then return false end
+        for _, bad in ipairs(blockedPromptKeywords) do
+            if string.find(low, bad, 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function isPreferredBunkerPrompt(text)
+        local low = string.lower(cleanGuiText(text))
+        if low == "" then return false end
+        return string.find(low, "bunker", 1, true) ~= nil
+            or string.find(low, "enter", 1, true) ~= nil
+            or string.find(low, "vào hầm", 1, true) ~= nil
+    end
+
+    local function findBestBunkerPrompt()
+        local character = LocalPlayer.Character
+        local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+        if not rootPart then return nil end
+        local rootPos = rootPart.Position
+
+        local bestBunker, bestBunkerDist = nil, State.scanRange
+        local bestAny, bestAnyDist = nil, State.scanRange
+
+        for prompt in pairs(promptCache) do
+            if not prompt.Parent then
+                promptCache[prompt] = nil
+            elseif prompt.Enabled then
+                local combined = (prompt.ActionText or "") .. " " .. (prompt.ObjectText or "")
+                if not isBlockedPromptText(combined) then
+                    local promptPos = getPromptPosition(prompt)
+                    if promptPos then
+                        local dist = (rootPos - promptPos).Magnitude
+                        if dist <= State.scanRange then
+                            if isPreferredBunkerPrompt(combined) then
+                                if dist < bestBunkerDist then
+                                    bestBunkerDist, bestBunker = dist, prompt
                                 end
-                            end
-                            if bestPrompt then
-                                lastFTick = os.clock()
-                                pcall(fireproximityprompt, bestPrompt)
+                            elseif dist < bestAnyDist then
+                                bestAnyDist, bestAny = dist, prompt
                             end
                         end
                     end
                 end
+            end
+        end
+        return bestBunker or bestAny
+    end
+
+    -- ===== LUỒNG 1: AUTO BUNKER [Q / NÚT UI ENTER BUNKER / F] =====
+    local lastQTick, nextFCheckAt, lastEnterTick, fppWarned = 0, 0, 0, false
+    local lastEnterBtn = nil
+    local enterTapCount = 0
+    task.spawn(function()
+        while State.running and task.wait(0.2) do
+            if State.autoEnterBunker then
+                local now = os.clock()
+                local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+                if playerGui then
+                    ensureButtonCache(playerGui)
+                end
+
+                -- 1) Đang ở trong hầm (thấy nút Exit/Leave Bunker) -> tạm dừng Q và không tự thoát
+                if playerGui and isInsideBunker() then
+                    lastEnterBtn = nil
+                    enterTapCount = 0
+                    nextFCheckAt = now + 0.8
+                    lastQTick = now
+                else
+                    -- 2) Ưu tiên bấm nút xanh "Enter Bunker" trực tiếp trên màn hình
+                    local enterBtn, enterText = nil, ""
+                    if playerGui then
+                        enterBtn, enterText = findEnterBunkerButton(playerGui)
+                    end
+
+                    if enterBtn then
+                        lastQTick = now
+                        if now >= lastEnterTick then
+                            lastEnterTick = now + 0.45
+                            local forceTap = (enterBtn == lastEnterBtn)
+                            local res = clickGuiButton(enterBtn, forceTap)
+                            if res == "covered" then
+                                notifyThrottled("covered_bunker", "Ẩn menu [XT] để không che nút [" .. enterText .. "]!", 6)
+                            elseif res == "unavailable" then
+                                notifyThrottled("vim_bunker", "Không chạm được nút [" .. enterText .. "] (thiếu VirtualInputManager).", 8)
+                            elseif res == "signal" then
+                                lastEnterBtn = enterBtn
+                            else
+                                lastEnterBtn = nil
+                            end
+
+                            enterTapCount = enterTapCount + 1
+                            if enterTapCount >= 2 then
+                                enterTapCount = 0
+                                if now >= nextFCheckAt and typeof(fireproximityprompt) == "function" then
+                                    ensurePromptCache()
+                                    nextFCheckAt = now + 1.0
+                                    local bestPrompt = findBestBunkerPrompt()
+                                    if bestPrompt then
+                                        pcall(fireproximityprompt, bestPrompt)
+                                    end
+                                end
+                            end
+                        end
+                    else
+                        lastEnterBtn = nil
+                        enterTapCount = 0
+
+                        -- 3) Dự phòng ProximityPrompt (đã lọc bỏ Remove/Exit/Buy/Upgrade)
+                        local foundBunkerPrompt = false
+                        if now >= nextFCheckAt then
+                            nextFCheckAt = now + 0.45
+                            if typeof(fireproximityprompt) ~= "function" then
+                                if not fppWarned then
+                                    fppWarned = true
+                                    notify("XtruongHub", "Không có fireproximityprompt (vẫn tự bấm nút Enter Bunker).")
+                                end
+                                nextFCheckAt = now + 3.0
+                            else
+                                ensurePromptCache()
+                                local bestPrompt = findBestBunkerPrompt()
+                                if bestPrompt then
+                                    foundBunkerPrompt = true
+                                    lastQTick = now
+                                    nextFCheckAt = os.clock() + 1.5
+                                    local okFpp, errFpp = pcall(fireproximityprompt, bestPrompt)
+                                    if not okFpp then
+                                        notifyThrottled("fpp_err", "Lỗi vào hầm [F]: " .. tostring(errFpp), 6)
+                                    end
+                                end
+                            end
+                        end
+
+                        -- 4) Chỉ nhấn Q triệu hồi khi chưa thấy hầm/nút vào hầm gần đó
+                        if (not State.onlyEnterBunker) and (not foundBunkerPrompt) and (now - lastQTick >= 1.8) then
+                            lastQTick = now
+                            pressKeyQ()
+                        end
+                    end
+                end
             else
-                lastQTick, lastFTick = 0, 0
+                lastQTick, nextFCheckAt, lastEnterTick = 0, 0, 0
+                lastEnterBtn = nil
+                enterTapCount = 0
             end
         end
     end)
 
-    -- ===== LUỒNG 2: AUTO PLAY (PLAY -> MODE -> NEW SQUAD -> CREATE SQUAD) =====
+    -- ===== LUỒNG 2: AUTO PLAY (DÙNG CACHE BUTTON, KHÔNG QUÉT FULL PLAYERGUI) =====
     task.spawn(function()
-        while State.running and task.wait(0.45) do
+        while State.running and task.wait(0.5) do
             if State.autoJoinMatch then
                 local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
                 if playerGui then
+                    ensureButtonCache(playerGui)
                     local modal = findNewSquadModal(playerGui)
                     if modal then
                         State.lastClickedBtn = nil
@@ -683,18 +1003,21 @@ return function(Hub)
                         local matchBtnFound, matchBtnArea, matchBtnText = nil, math.huge, ""
                         local anyModePopupOpen = false
 
-                        for _, obj in ipairs(playerGui:GetDescendants()) do
-                            if obj:IsA("GuiButton") and isGuiVisible(obj) then
-                                local area = obj.AbsoluteSize.X * obj.AbsoluteSize.Y
-                                if area > 0 then
-                                    local btnText = getButtonText(obj)
+                        for btn in pairs(buttonCache) do
+                            if not btn.Parent then
+                                buttonCache[btn] = nil
+                            elseif isGuiVisible(btn) then
+                                local sz = btn.AbsoluteSize
+                                local area = sz.X * sz.Y
+                                if area > 0 and area < 180000 then
+                                    local btnText = getButtonText(btn)
                                     if isModeButtonText(btnText, "survive") or isModeButtonText(btnText, "raid") then
                                         anyModePopupOpen = true
                                     end
                                     if isModeButtonText(btnText, State.selectedMode) and area < modeBtnArea then
-                                        modeBtnFound, modeBtnArea, modeBtnText = obj, area, btnText
+                                        modeBtnFound, modeBtnArea, modeBtnText = btn, area, btnText
                                     elseif isMatchButtonText(btnText) and area < matchBtnArea then
-                                        matchBtnFound, matchBtnArea, matchBtnText = obj, area, btnText
+                                        matchBtnFound, matchBtnArea, matchBtnText = btn, area, btnText
                                     end
                                 end
                             end
@@ -721,21 +1044,25 @@ return function(Hub)
                                 State.lastClickedBtn = nil
                             end
                             task.wait(1.2)
+                        else
+                            task.wait(0.4)
                         end
                     end
                 end
             else
                 resetModalState()
+                task.wait(0.4)
             end
         end
     end)
 
-    -- ===== LUỒNG 3: AUTO SKIP WAVE =====
+    -- ===== LUỒNG 3: AUTO SKIP WAVE (DÙNG CACHE BUTTON) =====
     task.spawn(function()
-        while State.running and task.wait(0.3) do
+        while State.running and task.wait(0.45) do
             if State.autoSkipWave then
                 local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
                 if playerGui then
+                    ensureButtonCache(playerGui)
                     local skipBtn, skipText = findSkipButton(playerGui)
                     if skipBtn then
                         local result = clickGuiButton(skipBtn, skipBtn == State.lastSkipBtn)

@@ -1,0 +1,6 @@
+-- ===== XTRUONGHUB | TAB EVENT =====
+return function(Hub)
+    local tabEvent = Hub.Tabs.event
+    Hub.createSectionTitle(tabEvent, "Event")
+    Hub.createInfoCard(tabEvent, "Chưa có chức năng Event", "Cần gắn thêm auto sự kiện nào thì nhắn mình cập nhật riêng file Event.lua.", 50)
+end

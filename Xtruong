@@ -10,11 +10,11 @@ local vimOk, VirtualInputManager = pcall(function()
 end)
 local LocalPlayer = Players.LocalPlayer
 
--- Nếu muốn dùng ảnh riêng cho nút icon bật/tắt, dán ID vào đây (ví dụ "rbxassetid://123456789")
+-- Nếu muốn dùng ảnh riêng cho icon nổi bật/tắt, dán ID vào đây (vd: "rbxassetid://123456789")
 local ICON_IMAGE_ID = ""
 local UI_NAME = "XtruongHubWukongUI"
 
--- Bảng màu lấy theo giao diện Wukong HUD (Đen xám + Xanh ngọc)
+-- Bảng màu Wukong HUD (Đen xám + Xanh ngọc)
 local Theme = {
     Bg          = Color3.fromRGB(16, 18, 22),
     Header      = Color3.fromRGB(22, 25, 31),
@@ -117,7 +117,7 @@ local function addPadding(inst, left, right, top, bottom)
     return p
 end
 
--- Kéo thả mượt cho cả chuột PC & cảm ứng Redfinger (tách biệt kéo vs bấm chạm)
+-- Kéo thả mượt cho chuột PC & cảm ứng (tách biệt kéo vs bấm chạm)
 local function makeDraggable(handle, target, onTap)
     local dragging = false
     local moved = false
@@ -187,7 +187,7 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = parentGui
 Refs.screenGui = screenGui
 
--- ===== 1. THANH STATUS NỔI PHÍA TRÊN (GIỐNG WUKONG HUD) =====
+-- ===== 1. THANH STATUS NỔI PHÍA TRÊN =====
 local DEFAULT_BAR_POS = UDim2.new(0.5, 0, 0, 8)
 local statusBar = Instance.new("Frame")
 statusBar.Name = "StatusBar"
@@ -303,6 +303,7 @@ barCollapseBtn.MouseButton1Click:Connect(function()
         statusRow.Visible = true
         TweenService:Create(statusBar, TweenInfo.new(0.18), {Size = UDim2.new(0, 392, 0, 38)}):Play()
         barCollapseBtn.Text = "^"
+        barCollapseBtn.Position = UDim2.new(1, -6, 0.5, 0)
     end
 end)
 
@@ -345,7 +346,7 @@ else
     logoText.Parent = toggleIcon
 end
 
--- Chấm trạng thái nhỏ góc icon (Xanh lá khi có Auto đang chạy, Xám khi tắt hết)
+-- Chấm trạng thái góc icon (Xanh lá khi có Auto đang chạy, Xám khi tắt hết)
 local iconDot = Instance.new("Frame")
 iconDot.Size = UDim2.new(0, 10, 0, 10)
 iconDot.AnchorPoint = Vector2.new(1, 0)
@@ -356,7 +357,7 @@ iconDot.Parent = toggleIcon
 addCorner(iconDot, 5)
 addStroke(iconDot, Theme.Bg, 1.5, 0)
 
--- ===== 3. KHUNG MENU CHÍNH (WUKONG HUD LAYOUT) =====
+-- ===== 3. KHUNG MENU CHÍNH =====
 local DEFAULT_MENU_POS = UDim2.new(0.5, 0, 0.54, 0)
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
@@ -458,7 +459,7 @@ body.Position = UDim2.new(0, 0, 0, 38)
 body.BackgroundTransparency = 1
 body.Parent = mainFrame
 
--- Cột trái: Sidebar (Search + Tabs)
+-- Cột trái: Sidebar (Search + 4 dòng: Main, Event, Raid, Setting)
 local sidebar = Instance.new("Frame")
 sidebar.Size = UDim2.new(0, 138, 1, 0)
 sidebar.BackgroundColor3 = Theme.Sidebar
@@ -628,11 +629,7 @@ end
 trackConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
     local q = string.lower(searchBox.Text)
     for _, info in pairs(Refs.tabs) do
-        if q == "" or string.find(info.nameLower, q, 1, true) then
-            info.button.Visible = true
-        else
-            info.button.Visible = false
-        end
+        info.button.Visible = (q == "" or string.find(info.nameLower, q, 1, true) ~= nil)
     end
 end))
 
@@ -655,9 +652,10 @@ local function createSectionTitle(tabInfo, text)
     return lbl
 end
 
-local function createInfoCard(tabInfo, title, descText)
+local function createInfoCard(tabInfo, title, descText, cardHeight)
+    local h = cardHeight or 52
     local card = Instance.new("Frame")
-    card.Size = UDim2.new(1, 0, 0, 52)
+    card.Size = UDim2.new(1, 0, 0, h)
     card.BackgroundColor3 = Theme.Card
     card.BorderSizePixel = 0
     card.LayoutOrder = nextCardOrder(tabInfo)
@@ -677,7 +675,7 @@ local function createInfoCard(tabInfo, title, descText)
     t.Parent = card
 
     local d = Instance.new("TextLabel")
-    d.Size = UDim2.new(1, -20, 0, 22)
+    d.Size = UDim2.new(1, -20, 0, h - 28)
     d.Position = UDim2.new(0, 12, 0, 24)
     d.BackgroundTransparency = 1
     d.Text = descText
@@ -729,7 +727,6 @@ local function createToggleCard(tabInfo, title, descText, defaultOn, callback)
         d.Parent = card
     end
 
-    -- Công tắc trượt tròn kiểu Wukong HUD
     local track = Instance.new("Frame")
     track.Size = UDim2.new(0, 42, 0, 22)
     track.AnchorPoint = Vector2.new(1, 0.5)
@@ -820,7 +817,7 @@ local function createButtonCard(tabInfo, title, badgeText, badgeColor, callback)
     return badge
 end
 
--- ===== CẬP NHẬT TRẠNG THÁI CHUNG =====
+-- ===== CẬP NHẬT TRẠNG THÁI CHUNG & ĐỒNG BỘ MAIN <-> RAID =====
 local function refreshStatusUI()
     local anyOn = State.autoEnterBunker or State.autoJoinMatch
     iconDot.BackgroundColor3 = anyOn and Theme.Ok or Theme.ToggleOff
@@ -842,27 +839,49 @@ local function refreshStatusUI()
     if Refs.matchStatusLbl then
         Refs.matchStatusLbl.Text = State.matchStatus
     end
-    if Refs.overviewLbl then
-        Refs.overviewLbl.Text = "Hầm: " .. State.bunkerStatus .. "\nTrận: " .. State.matchStatus
+    if Refs.raidStatusLbl then
+        Refs.raidStatusLbl.Text = State.matchStatus
     end
 end
 
--- ===== TẠO 4 TAB MENU =====
-local tabInfo    = createTab("info", "Thông Tin", Color3.fromRGB(96, 175, 250))
-local tabBunker  = createTab("bunker", "Auto Hầm", Theme.Accent)
-local tabMatch   = createTab("match", "Auto Trận", Color3.fromRGB(240, 168, 86))
-local tabSetting = createTab("settings", "Cài Đặt", Color3.fromRGB(165, 175, 192))
+local function setMatchStatus(text, color)
+    State.matchStatus = text
+    if color then
+        if Refs.matchStatusLbl then Refs.matchStatusLbl.TextColor3 = color end
+        if Refs.raidStatusLbl then Refs.raidStatusLbl.TextColor3 = color end
+    end
+    refreshStatusUI()
+end
 
--- Tab: Thông Tin
-createSectionTitle(tabInfo, "Thông Tin HUD")
-createInfoCard(tabInfo, "Tài khoản: " .. LocalPlayer.Name, "Hub: XtruongHub  •  Chạm icon [XT] để ẩn/hiện menu bất cứ lúc nào.")
-Refs.overviewLbl = createInfoCard(tabInfo, "Trạng thái trực tiếp", "Hầm: Đang tắt\nTrận: Đang tắt")
-Refs.overviewLbl.Parent.Size = UDim2.new(1, 0, 0, 62)
-Refs.overviewLbl.Size = UDim2.new(1, -20, 0, 34)
+local function syncMatchUI(statusColor)
+    if Refs.matchToggle then
+        Refs.matchToggle.set(State.autoJoinMatch)
+    end
+    if Refs.raidToggle then
+        Refs.raidToggle.set(State.autoJoinMatch and State.selectedMode == "raid")
+    end
+    if Refs.modeBadge then
+        Refs.modeBadge.Text = string.upper(State.selectedMode)
+        Refs.modeBadge.BackgroundColor3 = (State.selectedMode == "survive")
+            and Color3.fromRGB(42, 96, 146)
+            or Color3.fromRGB(162, 62, 54)
+    end
+    if statusColor then
+        if Refs.matchStatusLbl then Refs.matchStatusLbl.TextColor3 = statusColor end
+        if Refs.raidStatusLbl then Refs.raidStatusLbl.TextColor3 = statusColor end
+    end
+    refreshStatusUI()
+end
 
--- Tab: Auto Hầm [F]
-createSectionTitle(tabBunker, "Tự Động Vào Hầm")
-Refs.bunkerToggle = createToggleCard(tabBunker, "Tự động vào hầm [F]", "Quét nút ProximityPrompt gần nhất (không bấm Q)", false, function(on)
+-- ===== TẠO 4 DÒNG MENU BÊN TRÁI: MAIN / EVENT / RAID / SETTING =====
+local tabMain    = createTab("main", "Main", Theme.Accent)
+local tabEvent   = createTab("event", "Event", Color3.fromRGB(240, 168, 86))
+local tabRaid    = createTab("raid", "Raid", Color3.fromRGB(224, 92, 92))
+local tabSetting = createTab("setting", "Setting", Color3.fromRGB(165, 175, 192))
+
+-- Dòng 1: Main
+createSectionTitle(tabMain, "Auto Hầm [F]")
+Refs.bunkerToggle = createToggleCard(tabMain, "Tự động vào hầm [F]", "Quét ProximityPrompt gần nhất (không bấm Q)", false, function(on)
     State.autoEnterBunker = on
     State.bunkerStatus = on and "Đang quét nút [F] quanh bạn..." or "Đang tắt"
     if Refs.bunkerStatusLbl then
@@ -871,40 +890,63 @@ Refs.bunkerToggle = createToggleCard(tabBunker, "Tự động vào hầm [F]", "
     refreshStatusUI()
 end)
 
-createButtonCard(tabBunker, "Bán kính quét hầm", State.scanRange .. " studs", Theme.AccentSoft, function(badge)
+createButtonCard(tabMain, "Bán kính quét hầm", State.scanRange .. " studs", Theme.AccentSoft, function(badge)
     State.rangeIndex = (State.rangeIndex % #State.ranges) + 1
     State.scanRange = State.ranges[State.rangeIndex]
     badge.Text = State.scanRange .. " studs"
 end)
 
-Refs.bunkerStatusLbl = createInfoCard(tabBunker, "Nhật ký Auto Hầm", "Đang tắt")
+Refs.bunkerStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Hầm", "Đang tắt", 48)
 
--- Tab: Auto Trận
-createSectionTitle(tabMatch, "Tự Động Vào Trận & Chọn Chế Độ")
-Refs.matchToggle = createToggleCard(tabMatch, "Tự động vào trận", "Tự bấm Play và chọn SURVIVE / RAID", false, function(on)
+createSectionTitle(tabMain, "Auto Vào Trận")
+Refs.matchToggle = createToggleCard(tabMain, "Tự động vào trận", "Tự bấm Play và chọn SURVIVE / RAID", false, function(on)
     State.autoJoinMatch = on
     State.lastClickedBtn = nil
     State.matchStatus = on and ("Đang tìm nút vào trận (" .. string.upper(State.selectedMode) .. ")...") or "Đang tắt"
-    if Refs.matchStatusLbl then
-        Refs.matchStatusLbl.TextColor3 = on and Theme.Ok or Theme.SubText
-    end
-    refreshStatusUI()
+    syncMatchUI(on and Theme.Ok or Theme.SubText)
 end)
 
-createButtonCard(tabMatch, "Chế độ trận ưu tiên", string.upper(State.selectedMode), Color3.fromRGB(42, 96, 146), function(badge)
+Refs.modeBadge = createButtonCard(tabMain, "Chế độ trận ưu tiên", string.upper(State.selectedMode), Color3.fromRGB(42, 96, 146), function()
     State.modeIndex = (State.modeIndex % #State.modes) + 1
     State.selectedMode = State.modes[State.modeIndex]
-    badge.Text = string.upper(State.selectedMode)
-    badge.BackgroundColor3 = (State.selectedMode == "survive")
-        and Color3.fromRGB(42, 96, 146)
-        or Color3.fromRGB(162, 62, 54)
-    refreshStatusUI()
+    State.lastClickedBtn = nil
+    if State.autoJoinMatch then
+        State.matchStatus = "Đang tìm nút vào trận (" .. string.upper(State.selectedMode) .. ")..."
+    end
+    syncMatchUI(nil)
 end)
 
-Refs.matchStatusLbl = createInfoCard(tabMatch, "Nhật ký Auto Trận", "Đang tắt")
+Refs.matchStatusLbl = createInfoCard(tabMain, "Nhật ký Auto Trận", "Đang tắt", 48)
 
--- Tab: Cài Đặt
+-- Dòng 2: Event
+createSectionTitle(tabEvent, "Sự Kiện (Event)")
+createInfoCard(tabEvent, "Sẵn sàng thêm chức năng Event", "Bạn muốn tự động làm gì trong phần Event thì nhắn mình gắn công tắc vào tab này.", 58)
+
+-- Dòng 3: Raid
+createSectionTitle(tabRaid, "Auto Vào Raid")
+Refs.raidToggle = createToggleCard(tabRaid, "Tự động vào trận RAID", "Tự chuyển chế độ sang RAID & bấm vào trận", false, function(on)
+    if on then
+        State.selectedMode = "raid"
+        State.modeIndex = 2
+        State.autoJoinMatch = true
+        State.lastClickedBtn = nil
+        State.matchStatus = "Đang tìm nút vào trận (RAID)..."
+        syncMatchUI(Theme.Ok)
+    else
+        State.autoJoinMatch = false
+        State.lastClickedBtn = nil
+        State.matchStatus = "Đang tắt"
+        syncMatchUI(Theme.SubText)
+    end
+end)
+
+Refs.raidStatusLbl = createInfoCard(tabRaid, "Trạng thái Raid", "Đang tắt", 48)
+createInfoCard(tabRaid, "Ghi chú", "Cần thêm auto đánh hoặc nhặt đồ riêng trong Raid thì nhắn mình bổ sung vào đây.", 54)
+
+-- Dòng 4: Setting
 createSectionTitle(tabSetting, "Tùy Chỉnh Giao Diện")
+createInfoCard(tabSetting, "Tài khoản: " .. LocalPlayer.Name, "Hub: XtruongHub  •  Chạm icon [XT] để ẩn/hiện menu nhanh.", 48)
+
 createToggleCard(tabSetting, "Thanh STATUS trên cùng", "Hiện FPS / PING / TIME nổi phía trên màn hình", true, function(on)
     State.showStatusBar = on
     statusBar.Visible = on
@@ -920,8 +962,8 @@ createButtonCard(tabSetting, "Tắt hẳn script XtruongHub", "Unload", Theme.Da
     shutdownScript()
 end)
 
--- Mặc định mở sẵn tab Auto Trận
-switchTab("match")
+-- Mặc định mở sẵn tab Main
+switchTab("main")
 refreshStatusUI()
 
 -- ===== CẬP NHẬT FPS / PING / GIỜ TRÊN THANH STATUS =====
@@ -1097,8 +1139,8 @@ task.spawn(function()
             if typeof(fireproximityprompt) ~= "function" then
                 State.autoEnterBunker = false
                 State.bunkerStatus = "Lỗi: Executor không hỗ trợ fireproximityprompt!"
-                Refs.bunkerStatusLbl.TextColor3 = Theme.Danger
-                Refs.bunkerToggle.set(false)
+                if Refs.bunkerStatusLbl then Refs.bunkerStatusLbl.TextColor3 = Theme.Danger end
+                if Refs.bunkerToggle then Refs.bunkerToggle.set(false) end
                 refreshStatusUI()
             else
                 local character = LocalPlayer.Character
@@ -1121,13 +1163,13 @@ task.spawn(function()
                     if bestPrompt then
                         local lbl = bestPrompt.ActionText ~= "" and bestPrompt.ActionText or bestPrompt.Name
                         State.bunkerStatus = "Đã kích hoạt [" .. lbl .. "] (" .. math.floor(bestDist) .. " studs)"
-                        Refs.bunkerStatusLbl.TextColor3 = Theme.Ok
+                        if Refs.bunkerStatusLbl then Refs.bunkerStatusLbl.TextColor3 = Theme.Ok end
                         refreshStatusUI()
                         pcall(fireproximityprompt, bestPrompt)
                         task.wait(2.2)
                     else
                         State.bunkerStatus = "Quét " .. State.scanRange .. " studs: Chưa thấy nút [F]."
-                        Refs.bunkerStatusLbl.TextColor3 = Theme.Warn
+                        if Refs.bunkerStatusLbl then Refs.bunkerStatusLbl.TextColor3 = Theme.Warn end
                         refreshStatusUI()
                     end
                 end
@@ -1173,39 +1215,30 @@ task.spawn(function()
                     targetText = modeBtnText
                 elseif anyModePopupOpen then
                     State.lastClickedBtn = nil
-                    State.matchStatus = "Chưa thấy nút " .. string.upper(State.selectedMode)
-                    Refs.matchStatusLbl.TextColor3 = Theme.Warn
-                    refreshStatusUI()
+                    setMatchStatus("Chưa thấy nút " .. string.upper(State.selectedMode), Theme.Warn)
                 elseif matchBtnFound then
                     targetBtn = matchBtnFound
                     targetText = matchBtnText
                 else
                     State.lastClickedBtn = nil
-                    State.matchStatus = "Đang chờ nút vào trận (" .. string.upper(State.selectedMode) .. ")..."
-                    Refs.matchStatusLbl.TextColor3 = Theme.SubText
-                    refreshStatusUI()
+                    setMatchStatus("Đang chờ nút vào trận (" .. string.upper(State.selectedMode) .. ")...", Theme.SubText)
                 end
 
                 if targetBtn then
                     local useTap = (targetBtn == State.lastClickedBtn)
                     local result = clickGuiButton(targetBtn, useTap)
                     if result == "covered" then
-                        State.matchStatus = "Ẩn menu bằng icon [XT] vì đang che nút [" .. targetText .. "]!"
-                        Refs.matchStatusLbl.TextColor3 = Theme.Warn
+                        setMatchStatus("Ẩn menu bằng icon [XT] vì đang che nút [" .. targetText .. "]!", Theme.Warn)
                     elseif result == "tapped" then
-                        State.matchStatus = "Đã chạm nút [" .. targetText .. "]"
-                        Refs.matchStatusLbl.TextColor3 = Theme.Ok
+                        setMatchStatus("Đã chạm nút [" .. targetText .. "]", Theme.Ok)
                         State.lastClickedBtn = nil
                     elseif result == "signal" then
-                        State.matchStatus = "Đã bấm nút [" .. targetText .. "]"
-                        Refs.matchStatusLbl.TextColor3 = Theme.Ok
+                        setMatchStatus("Đã bấm nút [" .. targetText .. "]", Theme.Ok)
                         State.lastClickedBtn = targetBtn
                     else
-                        State.matchStatus = "Chưa bấm được nút [" .. targetText .. "]"
-                        Refs.matchStatusLbl.TextColor3 = Theme.Danger
+                        setMatchStatus("Chưa bấm được nút [" .. targetText .. "]", Theme.Danger)
                         State.lastClickedBtn = nil
                     end
-                    refreshStatusUI()
                     task.wait(1.8)
                 end
             end

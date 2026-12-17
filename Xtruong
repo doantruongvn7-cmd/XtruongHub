@@ -33,16 +33,16 @@ local function loadPart(fileName)
     return moduleInit
 end
 
-for _, fileName in ipairs({"UI.lua", "Main.lua", "Event.lua", "Raid.lua"}) do
+for _, fileName in ipairs({"Ui", "Main", "Event", "Raid"}) do
     local init = loadPart(fileName)
     if init then
         local ok, err = pcall(init, Hub)
         if not ok then
             warn("[XtruongHub] Lỗi khi chạy " .. fileName .. ": " .. tostring(err))
-            if fileName == "UI.lua" then return end
+            if fileName == "Ui" then return end
         end
-    elseif fileName == "UI.lua" then
-        warn("[XtruongHub] Dừng vì UI.lua chưa chạy được.")
+    elseif fileName == "Ui" then
+        warn("[XtruongHub] Dừng vì Ui chưa chạy được.")
         return
     end
 end
